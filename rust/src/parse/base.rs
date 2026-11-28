@@ -91,7 +91,18 @@ pub enum MetaContext {
 	RichItem,
 }
 
-#[inline]
+pub fn skip_metadata(cur: &mut Cursor) {
+	loop {
+		let start = cur.off;
+		cur.try_symbol(UnitComment);
+		if !cur.try_symbol(At) {
+			cur.rewind(start);
+			return;
+		};
+		cur.try_ident();
+		cur.skip_block(Block::Paren);
+	}
+}
 fn try_metadata(cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata) {
 	loop {
 		let start = cur.off;
