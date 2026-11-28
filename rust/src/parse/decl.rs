@@ -5,27 +5,24 @@ use core::{
 
 use alloc_crate::{format, vec::Vec};
 
-use crate::parse::decl::post_process::rich_post_process;
+use crate::parse::decl::{
+	body::{parse_body, parse_union_body, report_fielded_directives},
+	post_process::rich_post_process,
+};
 use crate::{
 	decl::{
 		AssignError, DeclNs,
-		items::{
-			Body, DeclFileBuilder, Field, Fields, Item, ItemId, TagType, TypeId, Union,
-			Variant,
-		},
+		items::{Body, DeclFileBuilder, Fields, Item, ItemId, TypeId},
 		rich::Metadata,
 	},
 	parse::{
 		Span,
-		base::{self, Directive},
+		base::{self},
 		decl::{
 			directives::{
-				Directives, collect_directives, get_metadata_tag, report_directives,
-				tag_only_meta,
+				Directives, collect_directives, report_directives, tag_only_meta,
 			},
-			post_process::{
-				FieldDefault, PostProcess, VarPostProc, commit_defaults, resolve_defaults,
-			},
+			post_process::{PostProcess, commit_defaults, resolve_defaults},
 		},
 		head::Scope,
 		str_cursor::Ident,
@@ -34,6 +31,8 @@ use crate::{
 	},
 	value::Value,
 };
+
+mod body;
 mod directives;
 mod post_process;
 
@@ -55,6 +54,66 @@ struct ItemLoc {
 enum ItemKind {
 	Struct,
 	Union,
+}
+
+fn parse_generic_params<'src>(cur: &mut Cursor<'src, '_>) -> Vec<&'src str> {
+	let mut generic_params = Vec::new();
+	cur.try_delim_list::<(), ()>(Block::Angle, |cur, skip| {
+		cur.ident().map(|param| {
+			if !skip && generic_params.contains(&param.val) {
+				cur.error(format!("duplicate generic parameter \"{param}\""), param.span);
+			} else if !skip {
+				generic_params.push(param.val);
+			}
+		})
+	});
+	generic_params
+}
+fn parse_item_kw(cur: &mut Cursor) -> ControlFlow<(), ItemKind> {
+	if cur.try_symbol(KwStruct) {
+		Continue(ItemKind::Struct)
+	} else if cur.try_symbol(KwUnion) {
+		Continue(ItemKind::Union)
+	} else {
+		return Break(());
+	}
+}
+fn skip_item_body(cur: &mut Cursor, kind: ItemKind) {
+	if kind == ItemKind::Struct {
+		_ = cur.skip_block(Block::Paren) || cur.skip_block(Block::Brace);
+	} else {
+		cur.skip_block(Block::Paren);
+		cur.skip_block(Block::Brace);
+	}
+}
+
+fn discover_item(
+	cur: &mut Cursor, locations: &mut Vec<ItemLoc>, ctx: &mut Context,
+) -> ControlFlow<()> {
+	let start = cur.off;
+	let tag = tag_only_meta(cur);
+
+	let skip = cur.try_symbol(UnitComment);
+
+	let kind = if let Continue(kind) = parse_item_kw(cur) {
+		kind
+	} else {
+		cur.skip();
+		parse_item_kw(cur).map_break(|_| cur.rewind(start))?
+	};
+
+	let name = cur.ident().unwrap_or_default();
+	let generic_params = parse_generic_params(cur);
+
+	skip_item_body(cur, kind);
+	if skip {
+		return Continue(());
+	}
+
+	if let Ok(id) = reserve_item(&name, tag, generic_params, cur, ctx) {
+		locations.push(ItemLoc { id, start, kind });
+	}
+	Continue(())
 }
 
 fn report_assign_err(
@@ -105,65 +164,6 @@ fn reserve_item(
 	}
 	Ok(id)
 }
-fn parse_generic_params<'src>(cur: &mut Cursor<'src, '_>) -> Vec<&'src str> {
-	let mut generic_params = Vec::new();
-	cur.try_delim_list::<(), ()>(Block::Angle, |cur, skip| {
-		cur.ident().map(|param| {
-			if !skip && generic_params.contains(&param.val) {
-				cur.error(format!("duplicate generic parameter \"{param}\""), param.span);
-			} else if !skip {
-				generic_params.push(param.val);
-			}
-		})
-	});
-	generic_params
-}
-fn parse_item_kw(cur: &mut Cursor) -> ControlFlow<(), ItemKind> {
-	if cur.try_symbol(KwStruct) {
-		Continue(ItemKind::Struct)
-	} else if cur.try_symbol(KwUnion) {
-		Continue(ItemKind::Union)
-	} else {
-		return Break(());
-	}
-}
-fn skip_item_body(cur: &mut Cursor, kind: ItemKind) {
-	if kind == ItemKind::Struct {
-		_ = cur.skip_block(Block::Paren) || cur.skip_block(Block::Brace);
-	} else {
-		cur.skip_block(Block::Paren);
-		cur.skip_block(Block::Brace);
-	}
-}
-fn discover_item(
-	cur: &mut Cursor, locations: &mut Vec<ItemLoc>, ctx: &mut Context,
-) -> ControlFlow<()> {
-	let start = cur.off;
-	let tag = tag_only_meta(cur);
-
-	let skip = cur.try_symbol(UnitComment);
-
-	let kind = if let Continue(kind) = parse_item_kw(cur) {
-		kind
-	} else {
-		cur.skip();
-		parse_item_kw(cur).map_break(|_| cur.rewind(start))?
-	};
-
-	let name = cur.ident().unwrap_or_default();
-	let generic_params = parse_generic_params(cur);
-
-	skip_item_body(cur, kind);
-	if skip {
-		return Continue(());
-	}
-
-	if let Ok(id) = reserve_item(&name, tag, generic_params, cur, ctx) {
-		locations.push(ItemLoc { id, start, kind });
-	}
-	Continue(())
-}
-
 fn reserve_inner_item(
 	name: &Ident, id_dir: Option<(u16, Span)>, cur: &mut Cursor, ctx: &mut Context,
 ) -> Result<ItemId, ()> {
@@ -212,185 +212,6 @@ fn parse_typespec<'src>(
 		Break(TypeId::with_params_unchecked(file.ns(), id, params))
 	})
 	.unwrap_or(TypeId::ANY)
-}
-
-fn report_fielded_directives(
-	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-) {
-	if let Some(span) = fixed {
-		Directive::Fixed.invalid_place(cur, span);
-	}
-	if let Some((_, span)) = tree {
-		Directive::Tree.invalid_place(cur, span);
-	}
-}
-
-fn parse_field<'src>(
-	cur: &mut Cursor<'src, '_>, fields: &mut Fields, parent: Option<&Ident>,
-	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context<'src, '_, '_>,
-) -> Option<()> {
-	let (metadata, id) = get_metadata_tag(cur, "field id");
-
-	let Some(name) = cur.ident() else { return None };
-	let is_opt = cur.try_symbol(Question);
-	_ = cur.eat(Colon);
-	let typeid = parse_typespec(cur, ctx);
-
-	let mut default_off = None;
-	if cur.try_symbol(Equal) {
-		default_off = Some(cur.off);
-		cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-	}
-
-	let mut field = Field::new(name.val, typeid);
-	if is_opt || default_off.is_some() {
-		field.set_optional(None);
-	}
-	*field.metadata_mut() = metadata;
-
-	match match id {
-		None => fields.add_field(field),
-		Some((id, _)) => fields.add_field_at(field, id),
-	} {
-		Ok(id) if let Some(offset) = default_off => {
-			fields_defaults.push(FieldDefault { id, offset, value: Value::None })
-		}
-		Ok(_) => {}
-		Err((_, err)) => report_assign_err(err, cur, "fields", &name, id, parent),
-	};
-	Some(())
-}
-
-fn parse_fields<'src>(
-	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
-) -> (Body, Vec<FieldDefault>) {
-	let mut fields = Fields::new(fixed.is_some());
-	let mut defaults = Vec::new();
-	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
-		if skip {
-			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-			Some(())
-		} else {
-			parse_field(cur, &mut fields, parent, &mut defaults, ctx)
-		}
-	});
-
-	let at = || {
-		if let Some(name) = parent { format!(" at {name}") } else { format!("") }
-	};
-	if let Some((children, _)) = tree {
-		match fields.field_by_name(children.val) {
-			Some(field) => fields.as_tree(field.id()).unwrap(),
-			None => cur.error(
-				format!("field \"{children}\" is not defined{}", at()),
-				children.span,
-			),
-		}
-	}
-	if fields.finalize().is_err() {
-		cur.error(
-			format!("detected holes in field idspace{}", at()),
-			parent.map_or(Span::EMPTY, |i| i.span),
-		);
-	}
-	(Body::Fields(fields), defaults)
-}
-
-fn parse_body<'src>(
-	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
-) -> Option<(Body, Vec<FieldDefault>)> {
-	if let Some(inner) = cur.delim(Block::Paren, |cur| Some(parse_typespec(cur, ctx))) {
-		report_fielded_directives(cur, fixed, tree);
-		Some((Body::Tagged(inner), Vec::new()))
-	} else if cur.test(BraceOpen) {
-		Some(parse_fields(cur, fixed, tree, ctx, parent))
-	} else {
-		report_fielded_directives(cur, fixed, tree);
-		None
-	}
-}
-
-fn var_tag_out_range(cur: &mut Cursor, tag: Option<(u32, Span)>, tag_type: TagType) {
-	let (tag, span) = tag.unwrap();
-	let (ty, max) = match tag_type {
-		TagType::U8 => ("`u8`", u8::MAX as u64),
-		TagType::U16 => ("`u16`", u16::MAX as u64),
-		_ => ("`u32`", u32::MAX as u64),
-	};
-	cur.error(
-		format!(
-			"number `{tag}` is out of range for {ty} variant tag, valid range is `0`..`{max}`",
-		),
-		span,
-	)
-}
-
-fn parse_variant<'src>(
-	cur: &mut Cursor<'src, '_>, union: &mut Union, vars_procs: &mut Vec<VarPostProc>,
-	ctx: &mut Context<'src, '_, '_>,
-) -> Option<()> {
-	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
-		collect_directives(cur, "variant tag");
-
-	if let Some((span, _)) = default {
-		Directive::Default.invalid_place(cur, span);
-	}
-
-	let Some(name) = cur.ident() else { return None };
-	let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name)).unzip();
-
-	let mut variant = Variant::new(name.val, body).unwrap();
-	*variant.metadata_mut() = metadata;
-	if rich {
-		variant.rich_notation_mut().mark_rich();
-	}
-
-	match match tag {
-		None => union.add_variant(variant),
-		Some((id, _)) => union.add_variant_at(variant, id),
-	} {
-		Ok(tag) => {
-			let fields_defaults = fields_defaults.unwrap_or_default();
-			if post_rich.is_some() || !fields_defaults.is_empty() {
-				vars_procs.push(VarPostProc { tag, rich: post_rich, fields_defaults });
-			}
-		}
-		Err((_, AssignError::IdOutOfRange)) => {
-			var_tag_out_range(cur, tag, union.tag_type())
-		}
-		Err((_, err)) => report_assign_err(err, cur, "variants", &name, tag, Some(&name)),
-	};
-	Some(())
-}
-
-fn parse_union_body<'src>(
-	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
-) -> (Union, Vec<VarPostProc>) {
-	let tag_type = cur
-		.try_delim(Block::Paren, |cur| match () {
-			_ if cur.try_ident_kw("u32") => Some(TagType::U32),
-			_ if cur.try_ident_kw("u16") => Some(TagType::U16),
-			_ if cur.try_ident_kw("u8") => Some(TagType::U8),
-			_ => {
-				cur.expected(["`u8`", "`u16`", "`u32`"]);
-				None
-			}
-		})
-		.unwrap_or(TagType::Auto);
-
-	let mut union = Union::new(tag_type);
-	let mut vars_procs = Vec::new();
-	cur.delim_list::<(), ()>(Block::Brace, |cur, skip| {
-		if skip {
-			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-			Some(())
-		} else {
-			parse_variant(cur, &mut union, &mut vars_procs, ctx)
-		}
-	});
-	(union, vars_procs)
 }
 
 fn parse_item<'src>(
