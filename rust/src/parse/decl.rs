@@ -6,7 +6,7 @@ use core::{
 use alloc_crate::{format, vec::Vec};
 
 use crate::parse::decl::{
-	body::{parse_body, parse_union_body, report_fielded_directives},
+	body::{parse_body, parse_item_body, parse_union_body, report_fielded_directives},
 	post_process::rich_post_process,
 };
 use crate::{
@@ -181,9 +181,33 @@ fn reserve_inner_item(
 			*cur_id -= 1;
 		},
 	};
+
 	ctx.file
 		.reserve(Some(name.val), Some(id), ctx.scope.generics.iter().copied())
 		.map_err(|err| report_assign_err(err, cur, "items", name, id_dir, None))
+}
+
+fn parse_inner_def_item<'src>(
+	cur: &mut Cursor<'src, '_>, mut ctx: Context<'src, '_, '_>,
+) -> ControlFlow<TypeId, Metadata> {
+	let item = match parse_item(cur, &mut ctx, |cur, id, ctx| {
+		let kind = parse_item_kw(cur)?;
+		let name = cur.try_ident().unwrap_or_default();
+		let Ok(id) = reserve_inner_item(&name, id, cur, ctx) else {
+			skip_item_body(cur, kind);
+			return Break(());
+		};
+		Continue((kind, name, id))
+	}) {
+		Continue(item) => item,
+		Break(metadata) => return Continue(metadata),
+	};
+	let id = item.id();
+	_ = ctx.file.define_reserved(id, item);
+	let params = ctx.scope.generics.iter().enumerate().map(|(ind, _)| {
+		TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(ind as u16))
+	});
+	Break(TypeId::with_params_unchecked(ctx.file.ns(), id, params))
 }
 
 fn parse_typespec<'src>(
@@ -191,36 +215,22 @@ fn parse_typespec<'src>(
 ) -> TypeId {
 	let Context { file, post_process, scope, cur_inner_def_id } = ctx;
 	base::parse_typespec(cur, scope, false, &mut |cur, scope| {
-		let ctx = &mut Context { file, post_process, scope, cur_inner_def_id };
-		let item = match parse_item(cur, ctx, |cur, id, ctx| {
-			let kind = parse_item_kw(cur)?;
-			let name = cur.try_ident().unwrap_or_default();
-			let Ok(id) = reserve_inner_item(&name, id, cur, ctx) else {
-				skip_item_body(cur, kind);
-				return Break(());
-			};
-			Continue((kind, name, id))
-		}) {
-			Continue(item) => item,
-			Break(metadata) => return Continue(metadata),
-		};
-		let id = item.id();
-		_ = file.define_reserved(id, item);
-		let params = scope.generics.iter().enumerate().map(|(ind, _)| {
-			TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(ind as u16))
-		});
-		Break(TypeId::with_params_unchecked(file.ns(), id, params))
+		parse_inner_def_item(cur, Context { file, post_process, scope, cur_inner_def_id })
 	})
 	.unwrap_or(TypeId::ANY)
 }
 
+macro_rules! item_head {
+    ($src:lifetime) => {
+    	impl FnMut(
+    		&mut Cursor<$src, '_>, Option<(u16, Span)>, &mut Context<$src, '_, '_>,
+    	) -> ControlFlow<(), (ItemKind, Ident<$src>, ItemId)>
+    };
+}
+
 fn parse_item<'src>(
 	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
-	mut head: impl FnMut(
-		&mut Cursor<'src, '_>,
-		Option<(u16, Span)>,
-		&mut Context<'src, '_, '_>,
-	) -> ControlFlow<(), (ItemKind, Ident<'src>, ItemId)>,
+	mut head: item_head!('src),
 ) -> ControlFlow<Metadata, Item> {
 	let start = cur.off;
 	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
@@ -232,33 +242,17 @@ fn parse_item<'src>(
 		return Break(metadata);
 	};
 
-	let default = default.map(|(_, body)| (body.into(), Value::default()));
-
-	let (mut item, fields_defaults, variants_procs) = if kind == ItemKind::Struct {
-		let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name))
-			.unwrap_or_else(|| {
-				cur.expected(["`{`", "`(`"]);
-				(Body::Fields(Fields::new(false)), Vec::new())
-			});
-		(Item::struct_(name.val, body).unwrap(), fields_defaults, Vec::new())
-	} else {
-		report_fielded_directives(cur, fixed, tree);
-		let (union, variants_procs) = parse_union_body(cur, ctx);
-		(Item::union(name.val, union), Vec::new(), variants_procs)
-	};
+	let (mut item, fields_defaults, variants_procs) =
+		parse_item_body(cur, kind, &name, fixed, tree, ctx);
 
 	*item.metadata_mut() = metadata;
 	if rich {
 		item.rich_notation_mut().mark_rich();
 	}
 
-	let process = PostProcess {
-		item_id: id,
-		rich: post_rich,
-		default,
-		fields_defaults,
-		variants_procs,
-	};
+	let default = default.map(|(_, body)| (body.into(), Value::default()));
+	let process =
+		PostProcess { id, rich: post_rich, default, fields_defaults, variants_procs };
 	if process.is_some() {
 		ctx.post_process.push(process);
 	}
@@ -294,6 +288,7 @@ pub fn parse_decl<'src>(
 		scope,
 		cur_inner_def_id: &mut u16::MAX,
 	};
+
 	while discover_item(cur, &mut locations, &mut ctx).is_continue() {}
 
 	for loc in locations {
@@ -305,11 +300,11 @@ pub fn parse_decl<'src>(
 	for process in &post_process {
 		rich_post_process(cur, process, &mut file, scope)
 	}
-
 	for process in &mut post_process {
 		resolve_defaults(cur, process, &mut file, scope);
 		commit_defaults(process, &mut file);
 	}
+
 	cur.rewind(end);
 	file
 }

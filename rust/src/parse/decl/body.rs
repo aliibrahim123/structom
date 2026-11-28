@@ -3,13 +3,13 @@ use alloc_crate::{format, vec::Vec};
 use crate::{
 	decl::{
 		AssignError,
-		items::{Body, Field, Fields, TagType, Union, Variant},
+		items::{Body, Field, Fields, Item, TagType, Union, Variant},
 	},
 	parse::{
 		Span,
 		base::Directive,
 		decl::{
-			Context,
+			Context, ItemKind,
 			directives::{Directives, collect_directives, get_metadata_tag},
 			parse_typespec,
 			post_process::{FieldDefault, VarPostProc},
@@ -69,21 +69,10 @@ fn parse_field<'src>(
 	Some(())
 }
 
-fn parse_fields<'src>(
-	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
-) -> (Body, Vec<FieldDefault>) {
-	let mut fields = Fields::new(fixed.is_some());
-	let mut defaults = Vec::new();
-	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
-		if skip {
-			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-			Some(())
-		} else {
-			parse_field(cur, &mut fields, parent, &mut defaults, ctx)
-		}
-	});
-
+fn check_fields(
+	fields: &mut Fields, tree: Option<(Ident, Span)>, cur: &mut Cursor,
+	parent: Option<&Ident>,
+) {
 	let at = || {
 		if let Some(name) = parent { format!(" at {name}") } else { format!("") }
 	};
@@ -102,6 +91,24 @@ fn parse_fields<'src>(
 			parent.map_or(Span::EMPTY, |i| i.span),
 		);
 	}
+}
+fn parse_fields<'src>(
+	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
+	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
+) -> (Body, Vec<FieldDefault>) {
+	let mut fields = Fields::new(fixed.is_some());
+	let mut defaults = Vec::new();
+	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
+		if skip {
+			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
+			Some(())
+		} else {
+			parse_field(cur, &mut fields, parent, &mut defaults, ctx)
+		}
+	});
+
+	check_fields(&mut fields, tree, cur, parent);
+
 	(Body::Fields(fields), defaults)
 }
 pub fn parse_body<'src>(
@@ -172,20 +179,23 @@ fn parse_variant<'src>(
 	Some(())
 }
 
+fn parse_tag_type(cur: &mut Cursor) -> TagType {
+	cur.try_delim(Block::Paren, |cur| match () {
+		_ if cur.try_ident_kw("u32") => Some(TagType::U32),
+		_ if cur.try_ident_kw("u16") => Some(TagType::U16),
+		_ if cur.try_ident_kw("u8") => Some(TagType::U8),
+		_ => {
+			cur.expected(["`u8`", "`u16`", "`u32`"]);
+			None
+		}
+	})
+	.unwrap_or(TagType::Auto)
+}
+
 pub fn parse_union_body<'src>(
 	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
 ) -> (Union, Vec<VarPostProc>) {
-	let tag_type = cur
-		.try_delim(Block::Paren, |cur| match () {
-			_ if cur.try_ident_kw("u32") => Some(TagType::U32),
-			_ if cur.try_ident_kw("u16") => Some(TagType::U16),
-			_ if cur.try_ident_kw("u8") => Some(TagType::U8),
-			_ => {
-				cur.expected(["`u8`", "`u16`", "`u32`"]);
-				None
-			}
-		})
-		.unwrap_or(TagType::Auto);
+	let tag_type = parse_tag_type(cur);
 
 	let mut union = Union::new(tag_type);
 	let mut vars_procs = Vec::new();
@@ -198,4 +208,22 @@ pub fn parse_union_body<'src>(
 		}
 	});
 	(union, vars_procs)
+}
+
+pub fn parse_item_body<'src>(
+	cur: &mut Cursor<'src, '_>, kind: ItemKind, name: &Ident<'src>, fixed: Option<Span>,
+	tree: Option<(Ident<'src>, Span)>, ctx: &mut Context<'src, '_, '_>,
+) -> (Item, Vec<FieldDefault>, Vec<VarPostProc>) {
+	if kind == ItemKind::Struct {
+		let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(name))
+			.unwrap_or_else(|| {
+				cur.expected(["`{`", "`(`"]);
+				(Body::Fields(Fields::new(false)), Vec::new())
+			});
+		(Item::struct_(name.val, body).unwrap(), fields_defaults, Vec::new())
+	} else {
+		report_fielded_directives(cur, fixed, tree);
+		let (union, variants_procs) = parse_union_body(cur, ctx);
+		(Item::union(name.val, union), Vec::new(), variants_procs)
+	}
 }

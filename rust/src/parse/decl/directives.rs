@@ -92,6 +92,29 @@ pub fn get_metadata_tag<T: IntFromStr + Display>(
 	}
 	(metadata, tag)
 }
+
+fn post_rich_directive(
+	cur: &mut Cursor, dirs: &mut Directives<impl IntFromStr>, directive: Directive,
+	span: Span,
+) {
+	dirs.rich = true;
+	match directive {
+		Directive::Bitfield => {
+			#[cfg(feature = "rich-bitfield")]
+			arg_directive(cur, &mut dirs.post_rich.bitfield, "`bitfield`", span);
+			#[cfg(not(feature = "rich-bitfield"))]
+			cur.skip_block(Block::Paren);
+		}
+		Directive::Unitfield => {
+			#[cfg(feature = "rich-unitfield")]
+			arg_directive(cur, &mut dirs.post_rich.unitfield, "`unitfield`", span);
+			#[cfg(not(feature = "rich-unitfield"))]
+			cur.skip_block(Block::Paren);
+		}
+		_ => unreachable!(),
+	}
+}
+
 pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
 	cur: &mut Cursor<'src, '_>, tag_kind: &str,
 ) -> (Directives<'src, T>, Metadata) {
@@ -121,20 +144,7 @@ pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
 				dirs.rich = true;
 				meta_ctx = MetaContext::RichItem;
 			}
-			Bitfield => {
-				dirs.rich = true;
-				#[cfg(feature = "rich-bitfield")]
-				arg_directive(cur, &mut dirs.post_rich.bitfield, "`bitfield`", span);
-				#[cfg(not(feature = "rich-bitfield"))]
-				cur.skip_block(Block::Paren);
-			}
-			Unitfield => {
-				dirs.rich = true;
-				#[cfg(feature = "rich-unitfield")]
-				arg_directive(cur, &mut dirs.post_rich.unitfield, "`unitfield`", span);
-				#[cfg(not(feature = "rich-unitfield"))]
-				cur.skip_block(Block::Paren);
-			}
+			Bitfield | Unitfield => post_rich_directive(cur, &mut dirs, directive, span),
 			_ => directive.invalid_place(cur, span),
 		}
 	}
