@@ -1,33 +1,37 @@
 #[cfg(feature = "rich-bitfield")]
 use core::ops::BitOrAssign;
 use core::{
-	default,
 	fmt::Display,
 	iter::repeat_n,
+	mem,
 	num::NonZeroUsize,
 	ops::ControlFlow::{self, Break, Continue},
 };
 
-use alloc_crate::{format, vec::Vec};
+use alloc_crate::{
+	format,
+	string::{String, ToString},
+	vec::Vec,
+};
 use gramex::Matcher;
 
 use crate::{
 	decl::{
 		AssignError, DeclNs,
 		items::{
-			Body, DeclFileBuilder, Field, FieldId, Fields, Item, ItemId, TagType, TypeId,
-			Union, Variant, VariantTag,
+			Body, DeclFileBuilder, Field, FieldId, Fields, Item, ItemId, SoftMut,
+			TagType, TypeId, Union, Variant, VariantTag,
 		},
 		private::unit_def_typeid,
 		provider::{LocalScope, Void},
-		rich::{BitField, BitFieldType, Metadata, NotationError, Unit},
+		rich::{BitField, BitFieldType, Metadata, NotationError, RichNotation, Unit},
 	},
 	parse::{
 		Span,
 		base::{
 			self, Directive, MetaContext, directiveless_meta, meta_loop, try_directive,
 		},
-		head::{self, Scope},
+		head::Scope,
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
@@ -52,22 +56,30 @@ struct ItemLoc {
 }
 
 #[derive(Debug)]
+struct FieldDefault {
+	id: FieldId,
+	offset: usize,
+	value: Value,
+}
+
+#[derive(Debug)]
 struct VarPostProc {
 	tag: VariantTag,
-	directives: PostDirectives,
-	fields_defaults: Vec<(FieldId, usize)>,
+	rich: PostRichDirectives,
+	fields_defaults: Vec<FieldDefault>,
 }
 #[derive(Debug)]
 enum PostProcKinded {
 	None,
-	Struct { fields_defaults: Vec<(FieldId, usize)> },
+	Struct { fields_defaults: Vec<FieldDefault> },
 	Union { variants_procs: Vec<VarPostProc> },
 }
 
 #[derive(Debug)]
 struct PostProcess {
 	item_id: ItemId,
-	directives: PostDirectives,
+	default: Option<(usize, Value)>,
+	rich: PostRichDirectives,
 	kinded: PostProcKinded,
 }
 
@@ -78,16 +90,15 @@ enum ItemKind {
 }
 
 #[derive(Debug, Default)]
-struct PostDirectives {
-	default: Option<(Span, NonZeroUsize)>,
+struct PostRichDirectives {
 	#[cfg(feature = "rich-bitfield")]
 	bitfield: Option<(Span, NonZeroUsize)>,
 	#[cfg(feature = "rich-unitfield")]
 	unitfield: Option<(Span, NonZeroUsize)>,
 }
-impl PostDirectives {
+impl PostRichDirectives {
 	fn is_some(&self) -> bool {
-		let mut res = self.default.is_some();
+		let mut res = false;
 		#[cfg(feature = "rich-bitfield")]
 		res.bitor_assign(self.bitfield.is_some());
 		#[cfg(feature = "rich-unitfield")]
@@ -102,14 +113,16 @@ struct Directives<'src, T: IntFromStr> {
 	fixed: Option<Span>,
 	tree: Option<(Ident<'src>, Span)>,
 	rich: bool,
-	post: PostDirectives,
+	default: Option<(Span, NonZeroUsize)>,
+	post_rich: PostRichDirectives,
 }
 
 fn skip_metadata(cur: &mut Cursor) {
 	loop {
 		let start = cur.off;
-		let skip = cur.try_symbol(UnitComment);
+		cur.try_symbol(UnitComment);
 		if !cur.try_symbol(At) {
+			cur.rewind(start);
 			return;
 		};
 		cur.try_ident();
@@ -183,7 +196,7 @@ fn collect_directives<'src, T: IntFromStr + Display + Default>(
 				check_multiple_directive(cur, dirs.fixed.is_some(), "`fixed`", span);
 				dirs.fixed = Some(span);
 			}
-			Default => arg_directive(cur, &mut dirs.post.default, "`default`", span),
+			Default => arg_directive(cur, &mut dirs.default, "`default`", span),
 			Tree => {
 				check_multiple_directive(cur, dirs.tree.is_some(), "`tree`", span);
 				dirs.tree = cur
@@ -196,18 +209,18 @@ fn collect_directives<'src, T: IntFromStr + Display + Default>(
 				meta_ctx = MetaContext::RichItem;
 			}
 			Bitfield => {
-				if cfg!(not(feature = "rich-bitfield")) {
-					dirs.rich = true;
-				}
+				dirs.rich = true;
 				#[cfg(feature = "rich-bitfield")]
-				arg_directive(cur, &mut dirs.post.bitfield, "`bitfield`", span);
+				arg_directive(cur, &mut dirs.post_rich.bitfield, "`bitfield`", span);
+				#[cfg(not(feature = "rich-bitfield"))]
+				cur.skip_block(Block::Paren);
 			}
 			Unitfield => {
-				if cfg!(not(feature = "rich-unitfield")) {
-					dirs.rich = true;
-				}
+				dirs.rich = true;
 				#[cfg(feature = "rich-unitfield")]
-				arg_directive(cur, &mut dirs.post.unitfield, "`unitfield`", span);
+				arg_directive(cur, &mut dirs.post_rich.unitfield, "`unitfield`", span);
+				#[cfg(not(feature = "rich-unitfield"))]
+				cur.skip_block(Block::Paren);
 			}
 			_ => directive.invalid_place(cur, span),
 		}
@@ -223,7 +236,7 @@ fn report_directives(cur: &mut Cursor) {
 	}
 }
 
-fn resport_assign_err(
+fn report_assign_err(
 	err: AssignError, cur: &mut Cursor, kinds: &str, name: &Ident,
 	tag: Option<(impl Display, Span)>, parent: Option<&Ident>,
 ) {
@@ -257,7 +270,7 @@ fn reserve_item(
 	let generic_params_len = generic_params.len() as u16;
 	let id = match file.reserve(Some(name.val), id.map(|(tag, _)| tag), generic_params) {
 		Ok(id) => id,
-		Err(err) => return Err(resport_assign_err(err, cur, "items", name, id, None)),
+		Err(err) => return Err(report_assign_err(err, cur, "items", name, id, None)),
 	};
 
 	if scope.top.insert(name.val.into(), (file.ns(), id, generic_params_len)).is_some() {
@@ -309,7 +322,12 @@ fn discover_item(
 
 	let skip = cur.try_symbol(UnitComment);
 
-	let kind = parse_item_kw(cur)?;
+	let kind = if let Continue(kind) = parse_item_kw(cur) {
+		kind
+	} else {
+		cur.skip();
+		parse_item_kw(cur).map_break(|_| cur.rewind(start))?
+	};
 
 	let name = cur.ident().unwrap_or_default();
 	let generic_params = parse_generic_params(cur);
@@ -344,7 +362,7 @@ fn reserve_inner_item(
 	};
 	ctx.file
 		.reserve(Some(name.val), Some(id), ctx.scope.generics.iter().copied())
-		.map_err(|err| resport_assign_err(err, cur, "items", name, id_dir, None))
+		.map_err(|err| report_assign_err(err, cur, "items", name, id_dir, None))
 }
 
 fn parse_typespec<'src>(
@@ -388,7 +406,7 @@ fn report_fielded_directives(
 
 fn parse_field<'src>(
 	cur: &mut Cursor<'src, '_>, fields: &mut Fields, parent: Option<&Ident>,
-	fields_defaults: &mut Vec<(FieldId, usize)>, ctx: &mut Context<'src, '_, '_>,
+	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context<'src, '_, '_>,
 ) -> Option<()> {
 	let (metadata, id) = get_metadata_tag(cur, "field id");
 
@@ -413,11 +431,11 @@ fn parse_field<'src>(
 		None => fields.add_field(field),
 		Some((id, _)) => fields.add_field_at(field, id),
 	} {
-		Ok(id) if let Some(default_off) = default_off => {
-			fields_defaults.push((id, default_off))
+		Ok(id) if let Some(offset) = default_off => {
+			fields_defaults.push(FieldDefault { id, offset, value: Value::None })
 		}
 		Ok(_) => {}
-		Err((_, err)) => resport_assign_err(err, cur, "fields", &name, id, parent),
+		Err((_, err)) => report_assign_err(err, cur, "fields", &name, id, parent),
 	};
 	Some(())
 }
@@ -425,7 +443,7 @@ fn parse_field<'src>(
 fn parse_fields<'src>(
 	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
-) -> (Body, Vec<(FieldId, usize)>) {
+) -> (Body, Vec<FieldDefault>) {
 	let mut fields = Fields::new(fixed.is_some());
 	let mut defaults = Vec::new();
 	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
@@ -461,7 +479,7 @@ fn parse_fields<'src>(
 fn parse_body<'src>(
 	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
-) -> Option<(Body, Vec<(FieldId, usize)>)> {
+) -> Option<(Body, Vec<FieldDefault>)> {
 	if let Some(inner) = cur.delim(Block::Paren, |cur| Some(parse_typespec(cur, ctx))) {
 		report_fielded_directives(cur, fixed, tree);
 		Some((Body::Tagged(inner), Vec::new()))
@@ -475,14 +493,14 @@ fn parse_body<'src>(
 
 fn var_tag_out_range(cur: &mut Cursor, tag: Option<(u32, Span)>, tag_type: TagType) {
 	let (tag, span) = tag.unwrap();
-	let (ty, min, max) = match tag_type {
-		TagType::U8 => ("`u8`", u8::MIN as u64, u8::MAX as u64),
-		TagType::U16 => ("`u16`", u16::MIN as u64, u16::MAX as u64),
-		_ => ("`u32`", u32::MIN as u64, u32::MAX as u64),
+	let (ty, max) = match tag_type {
+		TagType::U8 => ("`u8`", u8::MAX as u64),
+		TagType::U16 => ("`u16`", u16::MAX as u64),
+		_ => ("`u32`", u32::MAX as u64),
 	};
 	cur.error(
 		format!(
-			"number `{tag}` is out of rage for {ty} variant tag, valid range is `{min}`..`{max}`",
+			"number `{tag}` is out of range for {ty} variant tag, valid range is `0`..`{max}`",
 		),
 		span,
 	)
@@ -492,16 +510,20 @@ fn parse_variant<'src>(
 	cur: &mut Cursor<'src, '_>, union: &mut Union, vars_procs: &mut Vec<VarPostProc>,
 	ctx: &mut Context<'src, '_, '_>,
 ) -> Option<()> {
-	let (Directives { tag, fixed, tree, rich, post }, metadata) =
+	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
 		collect_directives(cur, "variant tag");
 
+	if let Some((span, _)) = default {
+		Directive::Default.invalid_place(cur, span);
+	}
+
 	let Some(name) = cur.ident() else { return None };
-	let (body, fields_defualts) = parse_body(cur, fixed, tree, ctx, Some(&name)).unzip();
+	let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name)).unzip();
 
 	let mut variant = Variant::new(name.val, body).unwrap();
 	*variant.metadata_mut() = metadata;
 	if rich {
-		variant.rich_notation_mut().mark_true();
+		variant.rich_notation_mut().mark_rich();
 	}
 
 	match match tag {
@@ -509,17 +531,15 @@ fn parse_variant<'src>(
 		Some((id, _)) => union.add_variant_at(variant, id),
 	} {
 		Ok(tag) => {
-			let fields_defaults = fields_defualts.unwrap_or_default();
-			if post.is_some() || !fields_defaults.is_empty() {
-				vars_procs.push(VarPostProc { tag, directives: post, fields_defaults });
+			let fields_defaults = fields_defaults.unwrap_or_default();
+			if post_rich.is_some() || !fields_defaults.is_empty() {
+				vars_procs.push(VarPostProc { tag, rich: post_rich, fields_defaults });
 			}
 		}
 		Err((_, AssignError::IdOutOfRange)) => {
 			var_tag_out_range(cur, tag, union.tag_type())
 		}
-		Err((_, err)) => {
-			resport_assign_err(err, cur, "variants", &name, tag, Some(&name))
-		}
+		Err((_, err)) => report_assign_err(err, cur, "variants", &name, tag, Some(&name)),
 	};
 	Some(())
 }
@@ -533,7 +553,7 @@ fn parse_union_body<'src>(
 			_ if cur.try_ident_kw("u16") => Some(TagType::U16),
 			_ if cur.try_ident_kw("u8") => Some(TagType::U8),
 			_ => {
-				cur.expected(["`u8`, `u16`, `u32`"]);
+				cur.expected(["`u8`", "`u16`", "`u32`"]);
 				None
 			}
 		})
@@ -561,7 +581,7 @@ fn parse_item<'src>(
 	) -> ControlFlow<(), (ItemKind, Ident<'src>, ItemId)>,
 ) -> ControlFlow<Metadata, Item> {
 	let start = cur.off;
-	let (Directives { tag: id, fixed, tree, rich, post, .. }, metadata) =
+	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
 		collect_directives(cur, "item");
 
 	let Continue((kind, name, id)) = head(cur, id, ctx) else {
@@ -570,32 +590,45 @@ fn parse_item<'src>(
 		return Break(metadata);
 	};
 
-	let mut item = if kind == ItemKind::Struct {
+	let default = default.map(|(_, body)| (body.into(), Value::default()));
+
+	let (mut item, kinded) = if kind == ItemKind::Struct {
 		let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name))
 			.unwrap_or_else(|| {
 				cur.expected(["`{`", "`(`"]);
 				(Body::Fields(Fields::new(false)), Vec::new())
 			});
 
-		if post.is_some() || !fields_defaults.is_empty() {
-			let kinded = PostProcKinded::Struct { fields_defaults };
-			ctx.post_process.push(PostProcess { item_id: id, directives: post, kinded });
-		}
+		let kinded = match fields_defaults.is_empty() {
+			false => PostProcKinded::Struct { fields_defaults },
+			true => PostProcKinded::None,
+		};
 
-		Item::struct_(name.val, body).unwrap()
+		(Item::struct_(name.val, body).unwrap(), kinded)
 	} else {
 		report_fielded_directives(cur, fixed, tree);
 		let (union, variants_procs) = parse_union_body(cur, ctx);
-		if post.is_some() || !variants_procs.is_empty() {
-			let kinded = PostProcKinded::Union { variants_procs };
-			ctx.post_process.push(PostProcess { item_id: id, directives: post, kinded });
-		}
-		Item::union(name.val, union)
+
+		let kinded = match variants_procs.is_empty() {
+			false => PostProcKinded::Union { variants_procs },
+			true => PostProcKinded::None,
+		};
+
+		(Item::union(name.val, union), kinded)
 	};
 
 	*item.metadata_mut() = metadata;
 	if rich {
-		item.rich_notation_mut().mark_true();
+		item.rich_notation_mut().mark_rich();
+	}
+
+	if post_rich.is_some() || !matches!(kinded, PostProcKinded::None) {
+		ctx.post_process.push(PostProcess {
+			item_id: id,
+			rich: post_rich,
+			default,
+			kinded,
+		});
 	}
 	Continue(item)
 }
@@ -657,18 +690,56 @@ fn parse_bitfield_field(
 	Some(())
 }
 
+#[derive(Clone, Copy)]
+enum RichOwner {
+	Item(ItemId),
+	Variant(ItemId, VariantTag),
+}
+
+fn rich_notation(file: &mut DeclFileBuilder, owner: RichOwner) -> &mut RichNotation {
+	match owner {
+		RichOwner::Item(id) => file.soft_mut_item(id).unwrap().rich_notation_mut(),
+		RichOwner::Variant(id, tag) => {
+			let u = file.soft_mut_item(id).unwrap().as_union().unwrap();
+			u.variant_mut(tag).unwrap().rich_notation_mut()
+		}
+	}
+}
+
+fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -> String {
+	let word = match owner {
+		RichOwner::Item(id) => {
+			let item = file.item_by_id(id).unwrap();
+			if let Some(body) = item.as_struct() {
+				body.as_tagged().unwrap().display(&Void).to_string()
+			} else {
+				let tag_type = item.as_union().unwrap().tag_type();
+				if tag_type.bits() as u16 >= size {
+					return "the `bitfield` directive can not have fields on unions"
+						.into();
+				}
+				tag_type.type_name().unwrap().into()
+			}
+		}
+		RichOwner::Variant(id, tag) => {
+			let union = file.item_by_id(id).unwrap().as_union().unwrap();
+			let body = union.variant_by_tag(tag).unwrap().body().unwrap();
+			body.as_tagged().unwrap().display(&Void).to_string()
+		}
+	};
+	format!("\"{word}\" can not fit {size} bitfield")
+}
+
 fn resolve_bitfield(
-	cur: &mut Cursor, item_id: ItemId, body: NonZeroUsize, file: &mut DeclFileBuilder,
-	scope: &mut Scope, span: Span,
+	cur: &mut Cursor, body_off: NonZeroUsize, file: &mut DeclFileBuilder,
+	scope: &mut Scope, span: Span, owner: RichOwner,
 ) {
-	cur.off = body.into();
+	cur.off = body_off.into();
 	let Some((bitfield, has_size, size)) = cur.delim(Block::Paren, |cur| {
 		let has_size = cur.test(Int);
 		let size = has_size
 			.and_then(|| cur.int("bitfield size").map(|(val, _)| val))
-			.unwrap_or_else(|| {
-				file.item_by_id(item_id).unwrap().rich_notation().caps.bitfield_size
-			});
+			.unwrap_or_else(|| rich_notation(file, owner).caps.bitfield_size);
 		if has_size {
 			cur.comma_unless_end();
 		}
@@ -683,34 +754,24 @@ fn resolve_bitfield(
 		unreachable!()
 	};
 
-	let mut item = file.soft_mut_item(item_id).unwrap();
-	match item.rich_notation_mut().add_bitfield(bitfield, !has_size) {
+	let rich_notation = rich_notation(file, owner);
+	match rich_notation.add_bitfield(bitfield, !has_size) {
 		Ok(_) => {}
 		Err((_, NotationError::Disallowed)) => {
 			Directive::Bitfield.invalid_place(cur, span)
 		}
-		Err((bitfield, NotationError::Invalid)) if bitfield.field_count() == 0 => {
-			cur.error(
-				"the `bitfield` directive can not have fields on unions".into(),
-				span,
-			);
-		}
 		Err((_, NotationError::Invalid)) => {
-			let word_type = (*item).as_struct().unwrap();
-			let word_type = word_type.as_tagged().unwrap();
-			let word_type = word_type.display(&Void);
-			cur.error(format!("\"{word_type}\" can not fit {size} bitfield"), span)
+			cur.error(invalid_bitfield_error(file, owner, size), span)
 		}
 		_ => unreachable!(),
 	}
 }
 
 fn resolve_unitfield(
-	cur: &mut Cursor, item_id: ItemId, body: NonZeroUsize, file: &mut DeclFileBuilder,
-	scope: &mut Scope, span: Span,
+	cur: &mut Cursor, body: NonZeroUsize, file: &mut DeclFileBuilder, scope: &mut Scope,
+	span: Span, owner: RichOwner,
 ) {
-	let mut item = file.soft_mut_item(item_id).unwrap();
-	let Ok(unitfield) = item.rich_notation_mut().add_unitfield() else {
+	let Ok(unitfield) = rich_notation(file, owner).add_unitfield() else {
 		Directive::Unitfield.invalid_place(cur, span);
 		return;
 	};
@@ -744,81 +805,108 @@ fn resolve_unitfield(
 		_ = unitfield.add(unit);
 	}
 }
-
-fn resolve_rich_notation(
-	cur: &mut Cursor, process: &PostProcess, file: &mut DeclFileBuilder,
-	scope: &mut Scope,
+fn resolve_rich(
+	cur: &mut Cursor, dirs: &PostRichDirectives, owner: RichOwner,
+	file: &mut DeclFileBuilder, scope: &mut Scope,
 ) {
 	#[cfg(feature = "rich-bitfield")]
-	if let Some((span, body)) = process.directives.bitfield {
-		resolve_bitfield(cur, process.item_id, body, file, scope, span);
+	if let Some((span, body)) = dirs.bitfield {
+		resolve_bitfield(cur, body, file, scope, span, owner);
 	}
 	#[cfg(feature = "rich-unitfield")]
-	if let Some((span, body)) = process.directives.unitfield {
-		resolve_unitfield(cur, process.item_id, body, file, scope, span);
+	if let Some((span, body)) = dirs.unitfield {
+		resolve_unitfield(cur, body, file, scope, span, owner);
 	}
 }
 
-macro_rules! resolve_field_default {
-	($cur:ident, $res: expr, $scope:ident, $file:expr, $process:expr, $($body_access:tt)+) => {
-		let (field_id, offset) = $res;
-		$cur.off = offset;
-		let typeid = $file
-			.item_by_id($process.item_id)
-			.unwrap()
-			.$($body_access)+
-			.as_fields()
-			.unwrap()
-			.field_by_id(field_id)
-			.unwrap()
-			.typeid();
-		let default = parse_value($cur, typeid, $scope).unwrap_or_default();
-		$file.soft_mut_item($process.item_id)
-			.unwrap()
-			.$($body_access)+
-			.as_fields()
-			.unwrap()
-			.field_mut(field_id)
-			.unwrap()
-			.set_default_value(default);
-		if $cur.test(Comma) || $cur.test(BraceClose) {
-			$cur.expected(Comma.expected())
+fn rich_post_process(
+	cur: &mut Cursor, process: &PostProcess, file: &mut DeclFileBuilder,
+	scope: &mut Scope,
+) {
+	let id = process.item_id;
+	resolve_rich(cur, &process.rich, RichOwner::Item(id), file, scope);
+
+	if let PostProcKinded::Union { variants_procs } = &process.kinded {
+		for VarPostProc { tag, rich, .. } in variants_procs {
+			resolve_rich(cur, rich, RichOwner::Variant(id, *tag), file, scope);
+		}
+	}
+}
+
+fn resolve_fields_defaults(
+	cur: &mut Cursor, defaults: &mut [FieldDefault], fields: &Fields, scope: &mut Scope,
+) {
+	for FieldDefault { id, offset, value } in defaults {
+		cur.rewind(*offset);
+		let typeid = fields.field_by_id(*id).unwrap().typeid();
+		*value = parse_value(cur, typeid, scope).unwrap_or_default();
+		if !cur.test(Comma) && !cur.test(BraceClose) {
+			cur.expected(Comma.expected())
+		}
+	}
+}
+fn resolve_defaults(
+	cur: &mut Cursor, process: &mut PostProcess, file: &mut DeclFileBuilder,
+	scope: &mut Scope,
+) {
+	let item = file.item_by_id(process.item_id).unwrap();
+	if let Some((body, value)) = &mut process.default {
+		let params = item.generic_params().len();
+		let params = repeat_n(TypeId::ANY, params);
+		let typeid = TypeId::with_params_unchecked(file.ns(), process.item_id, params);
+		cur.off = *body;
+		*value = cur
+			.delim(Block::Paren, |cur| parse_value(cur, &typeid, scope))
+			.unwrap_or_default();
+	}
+	match &mut process.kinded {
+		PostProcKinded::None => {}
+		PostProcKinded::Struct { fields_defaults } => {
+			let fields = item.as_struct().unwrap().as_fields().unwrap();
+			resolve_fields_defaults(cur, fields_defaults, fields, scope)
+		}
+		PostProcKinded::Union { variants_procs } => {
+			let union = item.as_union().unwrap();
+			for VarPostProc { tag, fields_defaults, .. } in variants_procs {
+				if !fields_defaults.is_empty() {
+					let body = union.variant_by_tag(*tag).unwrap().body().unwrap();
+					let fields = body.as_fields().unwrap();
+					resolve_fields_defaults(cur, fields_defaults, fields, scope)
+				}
+			}
 		}
 	};
 }
 
-fn resolve_defaults(
-	cur: &mut Cursor, process: &PostProcess, file: &mut DeclFileBuilder,
-	scope: &mut Scope,
-) {
-	if let Some((_, body)) = process.directives.default {
-		let params = file.item_by_id(process.item_id).unwrap().generic_params().len();
-		let params = repeat_n(TypeId::ANY, params);
-		let typeid = TypeId::with_params_unchecked(file.ns(), process.item_id, params);
-		cur.off = body.into();
-		let default = cur
-			.delim(Block::Paren, |cur| parse_value(cur, &typeid, scope))
-			.unwrap_or_default();
-		file.soft_mut_item(process.item_id).unwrap().set_default_value(default);
+fn commit_fields_defaults(defaults: &mut [FieldDefault], mut fields: SoftMut<Fields>) {
+	for FieldDefault { id, value, .. } in defaults {
+		fields.reborrow().field_mut(*id).unwrap().set_default_value(mem::take(value));
 	}
-	#[rustfmt::skip]
-	match &process.kinded {
+}
+fn commit_defaults(process: &mut PostProcess, file: &mut DeclFileBuilder) {
+	let mut item = file.soft_mut_item(process.item_id).unwrap();
+	if let Some((_, value)) = &mut process.default {
+		item.set_default_value(mem::take(value));
+	}
+	match &mut process.kinded {
 		PostProcKinded::None => {}
-		PostProcKinded::Struct { fields_defaults } => {
-			for &res in fields_defaults {
-				resolve_field_default!(cur, res, scope,file, process, as_struct().unwrap());
-			}
-		}
+		PostProcKinded::Struct { fields_defaults } => commit_fields_defaults(
+			fields_defaults,
+			item.as_struct().unwrap().as_fields().unwrap(),
+		),
 		PostProcKinded::Union { variants_procs } => {
+			let mut union = item.as_union().unwrap();
 			for variant_proc in variants_procs {
-				for &res in & variant_proc.fields_defaults {
-					resolve_field_default!(cur, res, scope,file, process,
-						as_union().unwrap().variant_by_tag(variant_proc.tag).unwrap().body().unwrap()
+				let variant = union.reborrow().variant_mut(variant_proc.tag).unwrap();
+				if !variant_proc.fields_defaults.is_empty() {
+					commit_fields_defaults(
+						&mut variant_proc.fields_defaults,
+						variant.body().unwrap().as_fields().unwrap(),
 					);
 				}
 			}
-		},
-	};
+		}
+	}
 }
 
 pub fn parse_decl<'src>(
@@ -842,13 +930,13 @@ pub fn parse_decl<'src>(
 
 	#[cfg(any(feature = "rich-bitfield", feature = "rich-unitfield"))]
 	for process in &post_process {
-		resolve_rich_notation(cur, process, &mut file, scope)
+		rich_post_process(cur, process, &mut file, scope)
 	}
 
-	for process in &post_process {
-		resolve_defaults(cur, process, &mut file, scope)
+	for process in &mut post_process {
+		resolve_defaults(cur, process, &mut file, scope);
+		commit_defaults(process, &mut file);
 	}
-
 	cur.rewind(end);
 	file
 }

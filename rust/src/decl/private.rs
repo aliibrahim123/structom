@@ -46,7 +46,7 @@ pub fn init_private_file() -> &'static DeclFile {
 	) {
 		Ok(_) => new,
 		Err(existing) => {
-			drop(unsafe { Box::from_raw(new) });
+			drop(unsafe { Arc::from_raw(new) });
 			existing
 		}
 	};

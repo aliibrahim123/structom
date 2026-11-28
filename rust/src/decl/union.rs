@@ -73,6 +73,14 @@ pub enum TagType {
 	Auto,
 }
 impl TagType {
+	pub fn type_name(self) -> Option<&'static str> {
+		match self {
+			Self::U8 => Some("u8"),
+			Self::U16 => Some("u16"),
+			Self::U32 => Some("u32"),
+			Self::Auto => None,
+		}
+	}
 	pub fn max(&self) -> u32 {
 		match self {
 			Self::U8 => u8::MAX as u32,

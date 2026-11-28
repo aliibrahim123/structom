@@ -92,7 +92,7 @@ pub enum NotationError {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum BitFieldAllow {
+pub(crate) enum BitFieldAllow {
 	#[default]
 	No,
 	Yes,
@@ -102,7 +102,7 @@ enum BitFieldAllow {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RichCapabilities {
 	#[cfg(feature = "rich-bitfield")]
-	allow_bitfield: BitFieldAllow,
+	pub(crate) allow_bitfield: BitFieldAllow,
 	#[cfg(feature = "rich-bitfield")]
 	pub(crate) bitfield_size: u16,
 	#[cfg(feature = "rich-unitfield")]
@@ -114,20 +114,19 @@ pub(crate) struct RichCapabilities {
 #[derive(Debug, Clone)]
 pub struct RichNotation {
 	pub(crate) caps: RichCapabilities,
+	rich_marker: bool,
 	forms: ThinVec<Form>,
 }
 impl RichNotation {
 	pub(crate) fn new(caps: RichCapabilities) -> Self {
-		Self { caps, forms: ThinVec::new() }
+		Self { caps, rich_marker: false, forms: ThinVec::new() }
 	}
 
-	pub fn mark_true(&mut self) {
-		if self.forms.len() == 0 {
-			self.forms.push(Form::Marker);
-		}
+	pub fn mark_rich(&mut self) {
+		self.rich_marker = true;
 	}
 	pub fn is_rich(&self) -> bool {
-		!self.forms.is_empty()
+		self.rich_marker || !self.forms.is_empty()
 	}
 
 	pub fn add_reader(&mut self, name: &str) -> Result<(), NotationError> {
@@ -260,7 +259,6 @@ pub(crate) fn caps_of(target: RichTarget) -> RichCapabilities {
 
 #[derive(Debug, Clone)]
 pub enum Form {
-	Marker,
 	Reader(Reader),
 	#[cfg(feature = "rich-bitfield")]
 	BitField(BitField),
