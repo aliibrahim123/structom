@@ -8,6 +8,9 @@
 				],
 				"cargo": {
 					"features": [
+						"std",
+						"f16",
+						"bin",
 						"parse",
 						"stringify",
 						"rich-bitfield",

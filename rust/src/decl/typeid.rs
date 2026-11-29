@@ -172,9 +172,9 @@ pub(crate) mod raw {
 	pub const I32: u16 = 0x16;
 	pub const I64: u16 = 0x17;
 
-	pub const F32: u16 = 0x18;
-	pub const F64: u16 = 0x19;
-	pub const F16: u16 = 0x1a;
+	pub const F16: u16 = 0x18;
+	pub const F32: u16 = 0x19;
+	pub const F64: u16 = 0x1a;
 
 	pub const ARR: u16 = 0x20;
 	pub const LIST: u16 = 0x21;

@@ -564,9 +564,9 @@ If no type is specified or inferred, the default is `f64`.
 
 | Type  | `typeid.id` | Size | Align |
 | ----- | ----------- | ---- | ----- |
-| `f16` | `1a`        | 2    | 2     |
-| `f32` | `18`        | 4    | 4     |
-| `f64` | `19`        | 8    | 8     |
+| `f16` | `18`        | 2    | 2     |
+| `f32` | `19`        | 4    | 4     |
+| `f64` | `1a`        | 8    | 8     |
 
 Floats have a `typeid` with `ns` `0`.
 
@@ -1243,8 +1243,8 @@ Keys are compared for equality based on their types:
 - **`str`**: as a `list<u8>`.
 - **`map`**: as a `list<(key, value)>`.
 - **Structs**: by their fields.
-- **Unions**: by their tags, then by their fields in declaration order.
-- **`any`**: by their typeid and their values.
+- **Unions**: by their tags, then by their fields.
+- **`any`**: by their typeid and their values, wrapper types (`any` and `far`) get the typeid of their wrapped value.
 - **`far`**: by the value it points to.
 - **Rich types**: as their raw values.
 
@@ -1935,7 +1935,7 @@ Binary declaration files have the extension `.stomo`, but with a root value of [
 | `row_col` | `0`               | `1`                | `2`                | `3`                | `4`               | `5`                | `6`                | `7`                | `8`              | `9`              | `a`              | `b` | `c` | `d` | `e` | `f` |
 | --------- | ----------------- | ------------------ | ------------------ | ------------------ | ----------------- | ------------------ | ------------------ | ------------------ | ---------------- | ---------------- | ---------------- | --- | --- | --- | --- | --- |
 | `0`       | [`none`](#none)   | [`any`](#any)      | [`bool`](#bool)    | [`far`](#far)      |                   |                    |                    |                    |                  |                  |                  |     |     |     |     |     |
-| `1`       | [`u8`](#integers) | [`u16`](#integers) | [`u32`](#integers) | [`u64`](#integers) | [`i8`](#integers) | [`i16`](#integers) | [`i32`](#integers) | [`i64`](#integers) | [`f32`](#floats) | [`f64`](#floats) | [`f16`](#floats) |     |     |     |     |     |
+| `1`       | [`u8`](#integers) | [`u16`](#integers) | [`u32`](#integers) | [`u64`](#integers) | [`i8`](#integers) | [`i16`](#integers) | [`i32`](#integers) | [`i64`](#integers) | [`f16`](#floats) | [`f32`](#floats) | [`f64`](#floats) |     |     |     |     |     |
 | `2`       | [`arr`](#arr)     | [`list`](#list)    | [`str`](#str)      | [`map`](#map)      |                   |                    |                    |                    |                  |                  |                  |     |     |     |     |     |
 | `3`       |                   |                    |                    |                    |                   |                    |                    |                    |                  |                  |                  |     |     |     |     |     |
 | `4`       |                   |                    |                    |                    |                   |                    |                    |                    |                  |                  |                  |     |     |     |     |     |
