@@ -7,12 +7,13 @@ use core::{
 
 use alloc_crate::{boxed::Box, string::ToString, vec::Vec};
 use compact_str::CompactString;
-use hashbrown::{HashMap, hash_map::Entry};
+use hashbrown::hash_map::Entry;
 
 #[cfg(feature = "fs-provider")]
 use crate::parse::parse_decl_file;
 use crate::{
 	decl::{DeclFile, DeclFileBox, DeclNs, file::DeclFileBuilder},
+	utils::HashMap,
 	value::Value,
 };
 
@@ -223,16 +224,16 @@ pub struct BatchList {
 impl BatchList {
 	pub fn new(files: impl IntoIterator<Item = DeclFileBox>) -> Result<Self, AddError> {
 		let files = Box::from_iter(files);
-		let start = files.get(0).map_or(0, |file| file.ns().0);
-		if files.iter().enumerate().any(|(ind, file)| file.ns().0 != start + ind as u64) {
+		let start = files.get(0).map_or(0u64, |file| file.ns().value());
+		if files.iter().enumerate().any(|(ind, f)| f.ns().value() != start + ind as u64) {
 			return Err(AddError::NonContiguous);
 		}
 		let name_index =
-			files.iter().map(|f| (f.path.clone(), (f.ns().0 - start) as _)).collect();
+			files.iter().map(|f| (f.path.clone(), (f.ns.value() - start) as _)).collect();
 		Ok(Self { start, files, name_index })
 	}
 	pub fn start(&self) -> DeclNs {
-		DeclNs(self.start)
+		DeclNs(self.start as _)
 	}
 	pub fn files(&self) -> &[DeclFileBox] {
 		&self.files
@@ -248,10 +249,10 @@ impl DeclProv for BatchList {
 		}
 	}
 	fn get_file(&self, ns: DeclNs) -> Option<&DeclFile> {
-		self.files.get(ns.0.checked_sub(self.start)? as usize).map(|f| f.deref())
+		self.files.get(ns.0.checked_sub(self.start as _)? as usize).map(|f| f.deref())
 	}
 	fn get_file_box(&self, ns: DeclNs) -> Option<DeclFileBox> {
-		self.files.get(ns.0.checked_sub(self.start)? as usize).map(|f| f.clone())
+		self.files.get(ns.0.checked_sub(self.start as _)? as usize).map(|f| f.clone())
 	}
 }
 

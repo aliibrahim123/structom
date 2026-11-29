@@ -73,7 +73,7 @@ impl DeclFileBuilder {
 		let paths = Vec::from_iter(paths);
 		let start = DeclNs::new_n(paths.len() as u64);
 		let paths = paths.into_iter().enumerate().map(|(ind, path)| {
-			return Self::new_with_id(DeclNs(start + ind as u64), path);
+			return Self::new_with_id(DeclNs((start + ind as u64) as _), path);
 		});
 		paths.collect()
 	}

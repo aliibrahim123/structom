@@ -23,11 +23,11 @@ impl BoolExt for bool {
 	}
 }
 
-#[cfg(all(feature = "siphash", feature = "std"))]
+#[cfg(all(feature = "hardened", feature = "std"))]
 pub type Hasher = alloc_crate::hash::RandomState;
 
-#[cfg(not(feature = "siphash"))]
-pub type Hasher = rustc_hash::FxBuildHasher;
+#[cfg(not(feature = "hardened"))]
+pub type Hasher = foldhash::fast::RandomState;
 
 pub type HashMap<K, V> = hashbrown::HashMap<K, V, Hasher>;
 pub type HashSet<V> = hashbrown::HashSet<V, Hasher>;

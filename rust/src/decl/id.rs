@@ -1,3 +1,5 @@
+#[cfg(not(feature = "hardened"))]
+use core::sync::atomic::AtomicU32;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use alloc_crate::vec::Vec;
@@ -9,10 +11,18 @@ use crate::{
 	utils::HashMap,
 };
 
+#[cfg(feature = "hardened")]
 static ID_COUNTER: AtomicU64 = AtomicU64::new(3);
+#[cfg(not(feature = "hardened"))]
+static ID_COUNTER: AtomicU32 = AtomicU32::new(3);
+
+#[cfg(feature = "hardened")]
+type NSInt = u64;
+#[cfg(not(feature = "hardened"))]
+type NSInt = u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DeclNs(pub(crate) u64);
+pub struct DeclNs(pub(crate) NSInt);
 impl DeclNs {
 	pub const BUILT_INS: DeclNs = DeclNs(0);
 	pub const GENERIC_PARAMS: DeclNs = DeclNs(1);
@@ -20,10 +30,10 @@ impl DeclNs {
 		DeclNs(ID_COUNTER.fetch_add(1, Ordering::Relaxed))
 	}
 	pub(crate) fn new_n(n: u64) -> u64 {
-		ID_COUNTER.fetch_add(n, Ordering::Relaxed)
+		ID_COUNTER.fetch_add(n as _, Ordering::Relaxed) as _
 	}
 	pub fn value(self) -> u64 {
-		self.0
+		self.0 as _
 	}
 }
 
