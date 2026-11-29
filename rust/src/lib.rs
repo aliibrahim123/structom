@@ -7,7 +7,6 @@ extern crate alloc as alloc_crate;
 extern crate std as alloc_crate;
 
 pub mod decl;
-mod error;
 pub mod profile;
 mod utils;
 pub mod value;

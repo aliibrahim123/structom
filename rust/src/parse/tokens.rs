@@ -1,9 +1,7 @@
 use core::cell::OnceCell;
 
 use alloc_crate::vec::Vec;
-use gramex::{
-	Matcher, derive::derive_enum_matcher, derive_slice_matchable, result::Expected,
-};
+use gramex::derive_slice_matchable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source<'a> {
@@ -214,7 +212,6 @@ impl Token {
 		}
 	}
 }
-
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Tokens<'a>(pub(crate) &'a [Token]);
 derive_slice_matchable!(Tokens(&[Token]), matchers: true, expected: Debug);

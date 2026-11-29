@@ -5,14 +5,11 @@ use core::{
 
 use alloc_crate::{format, vec::Vec};
 
-use crate::parse::decl::{
-	body::{parse_body, parse_item_body, parse_union_body, report_fielded_directives},
-	post_process::rich_post_process,
-};
+use crate::parse::decl::{body::parse_item_body, post_process::rich_post_process};
 use crate::{
 	decl::{
 		AssignError, DeclNs,
-		items::{Body, DeclFileBuilder, Fields, Item, ItemId, TypeId},
+		items::{DeclFileBuilder, Item, ItemId, TypeId},
 		rich::Metadata,
 	},
 	parse::{
@@ -277,13 +274,12 @@ fn parse_root_level_item<'src>(
 }
 
 pub fn parse_decl<'src>(
-	cur: &mut Cursor<'src, '_>, path: &str, scope: &mut Scope<'src, '_>,
-) -> DeclFileBuilder {
-	let mut file = DeclFileBuilder::new(path);
+	cur: &mut Cursor<'src, '_>, file: &mut DeclFileBuilder, scope: &mut Scope<'src, '_>,
+) {
 	let mut locations = Vec::new();
 	let mut post_process = Vec::new();
 	let mut ctx = Context {
-		file: &mut file,
+		file,
 		post_process: &mut post_process,
 		scope,
 		cur_inner_def_id: &mut u16::MAX,
@@ -298,13 +294,12 @@ pub fn parse_decl<'src>(
 
 	#[cfg(any(feature = "rich-bitfield", feature = "rich-unitfield"))]
 	for process in &post_process {
-		rich_post_process(cur, process, &mut file, scope)
+		rich_post_process(cur, process, file, scope)
 	}
 	for process in &mut post_process {
-		resolve_defaults(cur, process, &mut file, scope);
-		commit_defaults(process, &mut file);
+		resolve_defaults(cur, process, file, scope);
+		commit_defaults(process, file);
 	}
 
 	cur.rewind(end);
-	file
 }

@@ -10,7 +10,7 @@ use compact_str::CompactString;
 use hashbrown::hash_map::Entry;
 
 #[cfg(feature = "fs-provider")]
-use crate::parse::parse_decl_file;
+use crate::parse::{ParseOptions, parse_decl_file};
 use crate::{
 	decl::{DeclFile, DeclFileBox, DeclNs, file::DeclFileBuilder},
 	utils::HashMap,
@@ -379,8 +379,10 @@ impl DeclProv for FsProv {
 				return ImportResult::Err(ImportError::Other(err.to_string().into()));
 			}
 		};
-		let file = match parse_decl_file(&src, path_str) {
-			Ok(src) => src,
+		let file = match parse_decl_file(&src, path_str, ParseOptions::default(), self)
+			.into_result()
+		{
+			Ok(src) => src.finalize().unwrap(),
 			Err(err) => return ImportResult::Err(ImportError::Parse(err)),
 		};
 

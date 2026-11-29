@@ -1,6 +1,8 @@
 #[cfg(not(feature = "hardened"))]
 use core::sync::atomic::AtomicU32;
-use core::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "hardened")]
+use core::sync::atomic::AtomicU64;
+use core::sync::atomic::Ordering;
 
 use alloc_crate::vec::Vec;
 use compact_str::CompactString;

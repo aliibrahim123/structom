@@ -11,8 +11,7 @@ use crate::{
 		error::ParseError,
 		str_cursor::{self, *},
 		tokens::{
-			Block, FloatKind, IntBase, Sign, Source, Span, StrKind, Token,
-			TokenKind::{self, *},
+			Block, FloatKind, IntBase, Sign, Source, Span, StrKind, Token, TokenKind::*,
 		},
 	},
 	utils::StrExt,

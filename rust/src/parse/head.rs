@@ -168,14 +168,14 @@ pub enum UnresolvedKind {
 pub enum LocalFile {
 	None,
 	Box(DeclFileBox),
-	Build(DeclFileBuilder),
+	Build(()),
 }
 impl LocalFile {
 	pub fn as_file(&self) -> Option<&DeclFile> {
 		match self {
 			LocalFile::None => None,
 			LocalFile::Box(file) => Some(file),
-			LocalFile::Build(file) => Some(file),
+			LocalFile::Build(file) => Some(todo!()),
 		}
 	}
 }
@@ -195,7 +195,7 @@ pub struct Scope<'src, 'prov> {
 	pub profile: Profile,
 }
 impl<'prov> Scope<'_, 'prov> {
-	pub fn new(local_file: Option<DeclFileBuilder>, prov: &'prov dyn DeclProv) -> Self {
+	pub fn new(local_file: Option<()>, prov: &'prov dyn DeclProv) -> Self {
 		Self {
 			local_file: local_file.map_or(LocalFile::None, LocalFile::Build),
 			prov,

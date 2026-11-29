@@ -1,17 +1,15 @@
-use core::fmt::{self, Arguments};
+use core::fmt::{self};
 
 use alloc_crate::{
 	boxed::Box,
 	fmt::{Display, Write},
 	format,
 	string::String,
+	vec::Vec,
 };
 use gramex::result::{MatchError, MatchErrorKind};
 
-use crate::{
-	parse::tokens::{Source, Span},
-	utils::StrExt,
-};
+use crate::parse::tokens::{Source, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ParseError {
@@ -71,3 +69,57 @@ impl Display for ParseError {
 	}
 }
 impl core::error::Error for ParseError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct ParseResult<T> {
+	result: T,
+	errors: Vec<ParseError>,
+}
+
+impl<T> ParseResult<T> {
+	pub(crate) fn new(result: T, errors: Vec<ParseError>) -> Self {
+		Self { result, errors }
+	}
+
+	pub fn is_ok(&self) -> bool {
+		self.errors.is_empty()
+	}
+	pub fn is_err(&self) -> bool {
+		!self.errors.is_empty()
+	}
+	pub fn recovered(&self) -> &T {
+		&self.result
+	}
+	pub fn errors(&self) -> &[ParseError] {
+		&self.errors
+	}
+
+	pub fn ok(self) -> Option<T> {
+		self.errors.is_empty().then_some(self.result)
+	}
+	pub fn err(self) -> Option<Vec<ParseError>> {
+		(!self.errors.is_empty()).then_some(self.errors)
+	}
+	pub fn into_result(self) -> Result<T, Vec<ParseError>> {
+		match self.errors.is_empty() {
+			true => Ok(self.result),
+			false => Err(self.errors),
+		}
+	}
+	pub fn into_parts(self) -> (T, Vec<ParseError>) {
+		(self.result, self.errors)
+	}
+
+	pub fn map<U>(self, fun: impl FnOnce(T) -> U) -> ParseResult<U> {
+		ParseResult { result: fun(self.result), errors: self.errors }
+	}
+	pub fn unwrap(self) -> T {
+		self.ok().unwrap()
+	}
+}
+impl<T> From<ParseResult<T>> for Result<T, Vec<ParseError>> {
+	fn from(value: ParseResult<T>) -> Self {
+		value.into_result()
+	}
+}

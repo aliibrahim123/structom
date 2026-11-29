@@ -6,8 +6,7 @@ use core::ops::Index;
 use crate::decl::{DeclProv, id::FieldId, resolve_item};
 #[cfg(feature = "rich-unitfield")]
 use crate::{decl::DeclNs, utils::HashMap};
-#[cfg(feature = "rich-unitfield")]
-use alloc_crate::io::ErrorKind::NetworkUnreachable;
+
 use alloc_crate::vec::Vec;
 use compact_str::CompactString;
 use thin_vec::ThinVec;

@@ -3,7 +3,6 @@ use core::{
 	hash::{Hash, Hasher},
 };
 
-use alloc_crate::string::String;
 use thin_vec::ThinVec;
 
 use crate::{

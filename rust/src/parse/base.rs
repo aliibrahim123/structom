@@ -16,7 +16,6 @@ use crate::{
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
-		value::{parse_map, parse_value},
 	},
 };
 
