@@ -173,4 +173,7 @@ impl Union {
 	pub fn variants(&self) -> &[Variant] {
 		&self.variants.items
 	}
+	pub fn iter(&self) -> impl Iterator<Item = &Variant> + ExactSizeIterator {
+		self.variants.items.iter()
+	}
 }

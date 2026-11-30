@@ -8,7 +8,10 @@ use alloc_crate::{boxed::Box, vec::Vec};
 use compact_str::CompactString;
 
 use crate::{
-	decl::items::FieldId,
+	decl::{
+		items::{FieldId, TypeId, VariantTag},
+		rich::Metadata,
+	},
 	utils::{HashMap, Hasher},
 };
 
@@ -24,7 +27,7 @@ macro_rules! from_impl {
 		}
 	};
 	($from:ty => $to:ty) => {
-		$from_impl($from => $to, |value| value);
+		from_impl($from => $to, |value| value);
 	};
 	($from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
 		impl From<$from> for $to {
@@ -42,7 +45,7 @@ macro_rules! try_from_impl {
 		impl TryFrom<$from> for $to {
 			type Error = ();
 			fn try_from($value: $from) -> Result<$to, ()> {
-				match self {
+				match $valuez {
 					$from::$var($value) => Ok($($expr)*),
 					_ => Err(()),
 				}
@@ -95,7 +98,7 @@ pub enum Value {
 	Inst(Inst),
 	Dur(Dur),
 	Bint(Bint),
-	Dec(Dec),
+	Dec(Box<Dec>),
 	Uuid(Uuid),
 	Color(Color),
 	Struct(Struct),
@@ -149,11 +152,6 @@ impl Deref for Key {
 		&self.0
 	}
 }
-impl DerefMut for Key {
-	fn deref_mut(&mut self) -> &mut Self::Target {
-		&mut self.0
-	}
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Uint {
@@ -191,7 +189,7 @@ impl Uint {
 }
 impl Default for Uint {
 	fn default() -> Self {
-		Uint::U8(0)
+		Uint::U64(0)
 	}
 }
 impl Display for Uint {
@@ -212,6 +210,12 @@ partial_eq_impl!(Uint == u8, |a, b| a.as_u64() == *b as u64);
 partial_eq_impl!(Uint == u16, |a, b| a.as_u64() == *b as u64);
 partial_eq_impl!(Uint == u32, |a, b| a.as_u64() == *b as u64);
 partial_eq_impl!(Uint == u64, |a, b| a.as_u64() == *b);
+partial_eq_impl!(Uint == usize, |a, b| a.as_u64() == *b as u64);
+partial_eq_impl!(Uint == i8, |a, b| *b >= 0 && a.as_u64() == *b as u64);
+partial_eq_impl!(Uint == i16, |a, b| *b >= 0 && a.as_u64() == *b as u64);
+partial_eq_impl!(Uint == i32, |a, b| *b >= 0 && a.as_u64() == *b as u64);
+partial_eq_impl!(Uint == i64, |a, b| *b >= 0 && a.as_u64() == *b as u64);
+partial_eq_impl!(Uint == isize, |a, b| *b >= 0 && a.as_u64() == *b as u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Int {
@@ -249,7 +253,7 @@ impl Int {
 }
 impl Default for Int {
 	fn default() -> Self {
-		Int::I8(0)
+		Int::I64(0)
 	}
 }
 impl Display for Int {
@@ -270,8 +274,29 @@ partial_eq_impl!(Int == i8, |a, b| a.as_i64() == *b as i64);
 partial_eq_impl!(Int == i16, |a, b| a.as_i64() == *b as i64);
 partial_eq_impl!(Int == i32, |a, b| a.as_i64() == *b as i64);
 partial_eq_impl!(Int == i64, |a, b| a.as_i64() == *b);
+partial_eq_impl!(Int == isize, |a, b| a.as_i64() == *b as i64);
+partial_eq_impl!(Int == u8, |a, b| {
+	let v = a.as_i64();
+	v >= 0 && v as u64 == *b as u64
+});
+partial_eq_impl!(Int == u16, |a, b| {
+	let v = a.as_i64();
+	v >= 0 && v as u64 == *b as u64
+});
+partial_eq_impl!(Int == u32, |a, b| {
+	let v = a.as_i64();
+	v >= 0 && v as u64 == *b as u64
+});
+partial_eq_impl!(Int == u64, |a, b| {
+	let v = a.as_i64();
+	v >= 0 && v as u64 == *b
+});
+partial_eq_impl!(Int == usize, |a, b| {
+	let v = a.as_i64();
+	v >= 0 && v as u64 == *b as u64
+});
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Float {
 	#[cfg(feature = "f16")]
 	F16(half::f16),
@@ -280,10 +305,11 @@ pub enum Float {
 }
 impl Default for Float {
 	fn default() -> Self {
-		Float::F32(0.)
+		Float::F64(0.)
 	}
 }
 impl Float {
+	#[cfg(feature = "f16")]
 	pub fn as_f16(self) -> half::f16 {
 		match self {
 			#[cfg(feature = "f16")]
@@ -317,6 +343,18 @@ impl Float {
 		}
 	}
 }
+impl PartialEq for Float {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			#[cfg(feature = "f16")]
+			(Float::F16(a), Float::F16(b)) => a.to_bits() == b.to_bits(),
+			(Float::F32(a), Float::F32(b)) => a.to_bits() == b.to_bits(),
+			(Float::F64(a), Float::F64(b)) => a.to_bits() == b.to_bits(),
+			_ => false,
+		}
+	}
+}
+impl Eq for Float {}
 impl Hash for Float {
 	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
 		core::mem::discriminant(self).hash(state);
@@ -326,6 +364,11 @@ impl Hash for Float {
 			Float::F32(value) => state.write_u32(value.to_bits()),
 			Float::F64(value) => state.write_u64(value.to_bits()),
 		}
+	}
+}
+impl Display for Float {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		self.as_f64().fmt(f)
 	}
 }
 
@@ -338,47 +381,9 @@ from_impl!(Float => half::f16, |value| value.as_f16());
 from_impl!(Float => f32, |value| value.as_f32());
 from_impl!(Float => f64, |value| value.as_f64());
 #[cfg(feature = "f16")]
-partial_eq_impl!(Float == half::f16, |a, b| a.as_f16() == *b);
-partial_eq_impl!(Float == f32, |a, b| a.as_f32() == *b);
+partial_eq_impl!(Float == half::f16, |a, b| a.as_f64() == f64::from(*b));
+partial_eq_impl!(Float == f32, |a, b| a.as_f64() == *b as f64);
 partial_eq_impl!(Float == f64, |a, b| a.as_f64() == *b);
-
-/* todo
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- */
-
-#[derive(Debug, Clone, PartialEq, Default, Eq, Hash, PartialOrd)]
-pub struct Struct(Vec<Value>);
-impl Struct {
-	pub fn get_field(&self, id: FieldId) -> Option<&Value> {
-		self.0.get(id.value() as usize)
-	}
-
-	pub fn take_field(&mut self, id: FieldId) -> Option<Value> {
-		self.0.get_mut(id.value() as usize).map(core::mem::take)
-	}
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Map(Box<MapRep>);
@@ -392,19 +397,186 @@ impl Map {
 	}
 }
 
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Inst;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Dur;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Bint;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Dec;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Uuid;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Color;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Var;
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub struct Any;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Inst {
+	pub secs: i64,
+	pub nanos: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Dur {
+	pub secs: i64,
+	pub nanos: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bint(pub Vec<u8>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Dec {
+	pub exp: i32,
+	pub mant: Bint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Uuid(pub [u8; 16]);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Color {
+	pub r: u8,
+	pub g: u8,
+	pub b: u8,
+	pub a: u8,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NotFound;
+
+#[derive(Debug, Clone, PartialEq, Default, Eq, Hash)]
+pub struct Struct(Box<[Value]>);
+impl Struct {
+	pub fn new(field_count: u16) -> Self {
+		let mut fields = Vec::with_capacity(field_count as usize);
+		fields.fill(Value::None);
+		Self(fields.into_boxed_slice())
+	}
+	pub fn len(&self) -> u16 {
+		self.0.len() as u16
+	}
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+	pub fn field(&self, id: FieldId) -> Option<&Value> {
+		self.0.get(id.value() as usize)
+	}
+	pub fn field_mut(&mut self, id: FieldId) -> Option<&mut Value> {
+		self.0.get_mut(id.value() as usize)
+	}
+	pub fn set_field(&mut self, id: FieldId, value: Value) -> Result<Value, NotFound> {
+		self.field_mut(id).map(|orig| core::mem::replace(orig, value)).ok_or(NotFound)
+	}
+	pub fn take_field(&mut self, id: FieldId) -> Option<Value> {
+		self.0.get_mut(id.value() as usize).map(core::mem::take)
+	}
+	pub fn fields(&self) -> &[Value] {
+		&self.0
+	}
+	pub fn fields_mut(&mut self) -> &mut [Value] {
+		&mut self.0
+	}
+	pub fn into_fields(self) -> Box<[Value]> {
+		self.0
+	}
+	pub fn iter(&self) -> impl Iterator<Item = &Value> + ExactSizeIterator {
+		self.0.iter()
+	}
+	pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Value> + ExactSizeIterator {
+		self.0.iter_mut()
+	}
+	pub fn into_iter(self) -> impl Iterator<Item = Value> + ExactSizeIterator {
+		self.0.into_iter()
+	}
+}
+impl FromIterator<Value> for Struct {
+	fn from_iter<I: IntoIterator<Item = Value>>(iter: I) -> Self {
+		Self(iter.into_iter().collect())
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Var {
+	tag: VariantTag,
+	body: Option<Box<Value>>,
+}
+impl Var {
+	pub fn unit(tag: VariantTag) -> Self {
+		Self { tag, body: None }
+	}
+	pub fn tagged(tag: VariantTag, body: impl Into<Value>) -> Self {
+		Self { tag, body: Some(Box::new(body.into())) }
+	}
+	pub fn tag(&self) -> VariantTag {
+		self.tag
+	}
+	pub fn is_unit(&self) -> bool {
+		self.body.is_none()
+	}
+	pub fn body(&self) -> Option<&Value> {
+		self.body.as_deref()
+	}
+	pub fn body_mut(&mut self) -> Option<&mut Value> {
+		self.body.as_deref_mut()
+	}
+	pub fn into_body(self) -> Option<Value> {
+		self.body.map(|value| *value)
+	}
+	pub fn take_body(&mut self) -> Option<Value> {
+		self.body_mut().map(core::mem::take)
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Any(Box<AnyInner>);
+#[derive(Debug, Clone)]
+struct AnyInner {
+	typeid: TypeId,
+	metadata: Metadata,
+	value: Value,
+}
+impl PartialEq for AnyInner {
+	fn eq(&self, other: &Self) -> bool {
+		self.typeid == other.typeid && self.value == other.value
+	}
+}
+impl Eq for AnyInner {}
+impl Hash for AnyInner {
+	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+		self.typeid.hash(state);
+		self.value.hash(state);
+	}
+}
+impl Deref for Any {
+	type Target = Value;
+	fn deref(&self) -> &Self::Target {
+		&self.0.value
+	}
+}
+impl DerefMut for Any {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		&mut self.0.value
+	}
+}
+impl Any {
+	pub fn new(typeid: TypeId, value: impl Into<Value>) -> Self {
+		Self(Box::new(AnyInner {
+			typeid,
+			metadata: Metadata::new(),
+			value: value.into(),
+		}))
+	}
+	pub fn typeid(&self) -> &TypeId {
+		&self.0.typeid
+	}
+	pub fn metadata(&self) -> &Metadata {
+		&self.0.metadata
+	}
+	pub fn metadata_mut(&mut self) -> &mut Metadata {
+		&mut self.0.metadata
+	}
+	pub fn value(&self) -> &Value {
+		&self.0.value
+	}
+	pub fn value_mut(&mut self) -> &mut Value {
+		&mut self.0.value
+	}
+	pub fn into_value(self) -> Value {
+		self.0.value
+	}
+	pub fn take_value(&mut self) -> Value {
+		self.0.typeid = TypeId::NONE;
+		core::mem::take(&mut self.0.value)
+	}
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<Value>() == 32);

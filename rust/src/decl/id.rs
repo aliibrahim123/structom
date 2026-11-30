@@ -53,6 +53,9 @@ impl ItemId {
 		NONE, ANY, BOOL, FAR, U8, U16, U32, U64, I8, I16, I32, I64, F32, F64, F16, STR,
 		MAP, LIST, ARR, INST, DUR, BINT, DEC, UUID, COLOR
 	];
+	pub fn new_unchecked(value: u16) -> Self {
+		Self(value)
+	}
 	pub fn value(self) -> u16 {
 		self.0
 	}
@@ -62,6 +65,9 @@ impl ItemId {
 pub struct FieldId(pub(crate) u16);
 impl FieldId {
 	pub(crate) const UNASSIGNED: FieldId = FieldId(0xffff);
+	pub fn new_unchecked(value: u16) -> Self {
+		Self(value)
+	}
 	pub fn value(self) -> u16 {
 		self.0
 	}
@@ -71,6 +77,9 @@ impl FieldId {
 pub struct VariantTag(pub(crate) u32);
 impl VariantTag {
 	pub(crate) const UNASSIGNED: VariantTag = VariantTag(0xffffffff);
+	pub fn new_unchecked(value: u32) -> Self {
+		Self(value)
+	}
 	pub fn value(self) -> u32 {
 		self.0
 	}

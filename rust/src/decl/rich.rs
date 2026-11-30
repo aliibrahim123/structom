@@ -73,7 +73,11 @@ impl Metadata {
 	pub fn as_slice(&self) -> &[MetadataItem] {
 		&self.0
 	}
+	pub fn iter(&self) -> impl Iterator<Item = (&str, &[Value])> + ExactSizeIterator {
+		self.0.iter().map(|item| (item.name(), item.params()))
+	}
 }
+
 impl<'a, G: IntoIterator<Item = Value>> FromIterator<(&'a str, G)> for Metadata {
 	fn from_iter<T: IntoIterator<Item = (&'a str, G)>>(iter: T) -> Self {
 		Self(ThinVec::from_iter(iter.into_iter().map(|(name, params)| MetadataItem {

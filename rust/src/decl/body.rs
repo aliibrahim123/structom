@@ -134,6 +134,9 @@ impl Fields {
 	pub fn as_slice(&self) -> &[Field] {
 		&self.fields.items
 	}
+	pub fn iter(&self) -> impl Iterator<Item = &Field> + ExactSizeIterator {
+		self.fields.items.iter()
+	}
 	pub fn finalize(&mut self) -> Result<(), UnassignedSpace> {
 		let max_id =
 			self.fields.items.iter().map(|field| field.id.0 as i32).max().unwrap_or(-1);
