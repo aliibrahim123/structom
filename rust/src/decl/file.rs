@@ -50,7 +50,7 @@ impl DeclFile {
 	pub fn items(&self) -> &[Item] {
 		&self.items.items
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &Item> + ExactSizeIterator {
+	pub fn iter(&self) -> core::slice::Iter<'_, Item> {
 		self.items.items.iter()
 	}
 	pub fn metadata(&self) -> &Metadata {

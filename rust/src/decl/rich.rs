@@ -13,7 +13,11 @@ use thin_vec::ThinVec;
 
 use crate::{
 	decl::{
-		AssignError, body::Body, id::ItemId, id::check_ident, items::TypeId, union::Union,
+		AssignError,
+		body::Body,
+		id::{ItemId, check_ident},
+		items::TypeId,
+		union::Union,
 	},
 	value::Value,
 };
@@ -73,8 +77,34 @@ impl Metadata {
 	pub fn as_slice(&self) -> &[MetadataItem] {
 		&self.0
 	}
-	pub fn iter(&self) -> impl Iterator<Item = (&str, &[Value])> + ExactSizeIterator {
-		self.0.iter().map(|item| (item.name(), item.params()))
+	pub fn iter(&self) -> MetadataIter<'_> {
+		MetadataIter(self.0.iter().map(|item| (item.name(), item.params())))
+	}
+}
+#[derive(Debug, Clone)]
+pub struct MetadataIter<'a>(
+	core::iter::Map<
+		core::slice::Iter<'a, MetadataItem>,
+		for<'b> fn(&'b MetadataItem) -> (&'b str, &'b [Value]),
+	>,
+);
+impl<'a> Iterator for MetadataIter<'a> {
+	type Item = (&'a str, &'a [Value]);
+	fn next(&mut self) -> Option<Self::Item> {
+		self.0.next()
+	}
+	fn size_hint(&self) -> (usize, Option<usize>) {
+		self.0.size_hint()
+	}
+}
+impl<'a> DoubleEndedIterator for MetadataIter<'a> {
+	fn next_back(&mut self) -> Option<Self::Item> {
+		self.0.next_back()
+	}
+}
+impl<'a> ExactSizeIterator for MetadataIter<'a> {
+	fn len(&self) -> usize {
+		self.0.len()
 	}
 }
 
@@ -386,6 +416,9 @@ impl BitField {
 	pub fn fields(&self) -> &[BitFieldField] {
 		&self.fields
 	}
+	pub fn fields_iter(&self) -> core::slice::Iter<'_, BitFieldField> {
+		self.fields.iter()
+	}
 }
 
 #[cfg(feature = "rich-unitfield")]
@@ -407,10 +440,37 @@ impl UnitNames<'_> {
 	pub fn get(&self, index: usize) -> Option<&str> {
 		self.0.get(index).map(|s| s.as_str())
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &str> {
-		self.0.iter().map(|s| s.as_str())
+	pub fn iter(&self) -> UnitNamesIter<'_> {
+		UnitNamesIter(self.0.iter().map(|s| s.as_str()))
 	}
 }
+#[derive(Debug, Clone)]
+pub struct UnitNamesIter<'a>(
+	core::iter::Map<
+		core::slice::Iter<'a, CompactString>,
+		for<'b> fn(&'b CompactString) -> &'b str,
+	>,
+);
+impl<'a> Iterator for UnitNamesIter<'a> {
+	type Item = &'a str;
+	fn next(&mut self) -> Option<Self::Item> {
+		self.0.next()
+	}
+	fn size_hint(&self) -> (usize, Option<usize>) {
+		self.0.size_hint()
+	}
+}
+impl<'a> DoubleEndedIterator for UnitNamesIter<'a> {
+	fn next_back(&mut self) -> Option<Self::Item> {
+		self.0.next_back()
+	}
+}
+impl<'a> ExactSizeIterator for UnitNamesIter<'a> {
+	fn len(&self) -> usize {
+		self.0.len()
+	}
+}
+
 #[cfg(feature = "rich-unitfield")]
 impl Index<usize> for UnitNames<'_> {
 	type Output = str;
@@ -422,12 +482,9 @@ impl Index<usize> for UnitNames<'_> {
 #[cfg(feature = "rich-unitfield")]
 impl<'a> IntoIterator for UnitNames<'a> {
 	type Item = &'a str;
-	type IntoIter = core::iter::Map<
-		core::slice::Iter<'a, CompactString>,
-		fn(&'a CompactString) -> &'a str,
-	>;
+	type IntoIter = UnitNamesIter<'a>;
 	fn into_iter(self) -> Self::IntoIter {
-		self.0.iter().map(|s| s.as_str())
+		UnitNamesIter(self.0.iter().map(|s| s.as_str()))
 	}
 }
 
@@ -508,5 +565,8 @@ impl UnitField {
 	}
 	pub fn units(&self) -> &[Unit] {
 		&self.units
+	}
+	pub fn units_iter(&self) -> core::slice::Iter<'_, Unit> {
+		self.units.iter()
 	}
 }

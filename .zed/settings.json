@@ -12,6 +12,7 @@
 						"f16",
 						"bin",
 						"parse",
+						"indexmap",
 						"stringify",
 						"rich-bitfield",
 						"rich-unitfield",

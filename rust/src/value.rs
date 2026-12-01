@@ -1,5 +1,5 @@
 use core::{
-	fmt::Display,
+	fmt::{Debug, Display},
 	hash::Hash,
 	ops::{Deref, DerefMut},
 };
@@ -27,7 +27,7 @@ macro_rules! from_impl {
 		}
 	};
 	($from:ty => $to:ty) => {
-		from_impl($from => $to, |value| value);
+		from_impl!($from => $to, |value| value);
 	};
 	($from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
 		impl From<$from> for $to {
@@ -45,7 +45,7 @@ macro_rules! try_from_impl {
 		impl TryFrom<$from> for $to {
 			type Error = ();
 			fn try_from($value: $from) -> Result<$to, ()> {
-				match $valuez {
+				match $value {
 					$from::$var($value) => Ok($($expr)*),
 					_ => Err(()),
 				}
@@ -138,13 +138,8 @@ impl Hash for Value {
 		todo!()
 	}
 }
-impl PartialOrd for Value {
-	fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-		todo!()
-	}
-}
 
-#[derive(Debug, Clone, PartialEq, Default, Eq, Hash, PartialOrd)]
+#[derive(Debug, Clone, PartialEq, Default, Eq, Hash)]
 pub struct Key(Value);
 impl Deref for Key {
 	type Target = Value;
@@ -194,7 +189,7 @@ impl Default for Uint {
 }
 impl Display for Uint {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		self.as_u64().fmt(f)
+		Display::fmt(&self.as_u64(), f)
 	}
 }
 
@@ -258,7 +253,7 @@ impl Default for Int {
 }
 impl Display for Int {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		self.as_i64().fmt(f)
+		Display::fmt(&self.as_i64(), f)
 	}
 }
 
@@ -368,7 +363,7 @@ impl Hash for Float {
 }
 impl Display for Float {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		self.as_f64().fmt(f)
+		Display::fmt(&self.as_f64(), f)
 	}
 }
 
@@ -385,17 +380,102 @@ partial_eq_impl!(Float == half::f16, |a, b| a.as_f64() == f64::from(*b));
 partial_eq_impl!(Float == f32, |a, b| a.as_f64() == *b as f64);
 partial_eq_impl!(Float == f64, |a, b| a.as_f64() == *b);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Map(Box<MapRep>);
 #[cfg(not(feature = "indexmap"))]
 type MapRep = HashMap<Key, Value>;
 #[cfg(feature = "indexmap")]
 type MapRep = indexmap::IndexMap<Key, Value, Hasher>;
 impl Map {
-	pub fn into_iter(self) -> impl Iterator<Item = (Key, Value)> {
-		self.0.into_iter()
+	pub fn new() -> Self {
+		Self(Box::new(MapRep::default()))
+	}
+	pub fn with_capacity(capacity: usize) -> Self {
+		Self(Box::new(MapRep::with_capacity_and_hasher(capacity, Hasher::default())))
+	}
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+	pub fn get(&self, key: &Key) -> Option<&Value> {
+		self.0.get(key)
+	}
+	pub fn get_mut(&mut self, key: &Key) -> Option<&mut Value> {
+		self.0.get_mut(key)
+	}
+	pub fn contains_key(&self, key: &Key) -> bool {
+		self.0.contains_key(key)
+	}
+	pub fn insert(&mut self, key: Key, value: Value) -> Option<Value> {
+		self.0.insert(key, value)
+	}
+	pub fn remove(&mut self, key: &Key) -> Option<Value> {
+		#[cfg(not(feature = "indexmap"))]
+		return self.0.remove(key);
+		#[cfg(feature = "indexmap")]
+		return self.0.swap_remove(key);
+	}
+	#[cfg(feature = "indexmap")]
+	pub fn remove_preserve_order(&mut self, key: &Key) -> Option<Value> {
+		self.0.shift_remove(key)
+	}
+	pub fn clear(&mut self) {
+		self.0.clear()
+	}
+	pub fn keys(&self) -> MapKeys<'_> {
+		MapKeys(self.0.keys())
+	}
+	pub fn values(&self) -> MapValues<'_> {
+		MapValues(self.0.values())
+	}
+	pub fn values_mut(&mut self) -> MapValuesMut<'_> {
+		MapValuesMut(self.0.values_mut())
+	}
+	pub fn iter(&self) -> MapIter<'_> {
+		MapIter(self.0.iter())
+	}
+	pub fn iter_mut(&mut self) -> MapIterMut<'_> {
+		MapIterMut(self.0.iter_mut())
+	}
+	pub fn into_iter(self) -> MapIntoIter {
+		MapIntoIter(self.0.into_iter())
 	}
 }
+
+macro_rules! map_iters {
+	 [$($name:ident $(<$life:lifetime>)? ($iter:ident, $item:ty)),*] => {
+		$(#[cfg(not(feature = "indexmap"))]
+		#[derive(Debug)]
+		pub struct $name$(<$life>)?(hashbrown::hash_map::$iter<$($life,)? Key, Value>);
+		#[cfg(feature = "indexmap")]
+		#[derive(Debug)]
+		pub struct $name$(<$life>)?(indexmap::map::$iter<$($life,)? Key, Value>);
+		impl$(<$life>)? Iterator for $name $(<$life>)? {
+			type Item = $item;
+			fn next(&mut self) -> Option<Self::Item> {
+				self.0.next()
+			}
+			fn size_hint(&self) -> (usize, Option<usize>) {
+				self.0.size_hint()
+			}
+		}
+		impl$(<$life>)? ExactSizeIterator for $name $(<$life>)? {
+			fn len(&self) -> usize {
+				self.0.len()
+			}
+		})*
+	}
+}
+map_iters![
+	MapKeys<'a>(Keys, &'a Key),
+	MapValues<'a>(Values, &'a Value),
+	MapValuesMut<'a>(ValuesMut, &'a mut Value),
+	MapIter<'a>(Iter, (&'a Key, &'a Value)),
+	MapIterMut<'a>(IterMut, (&'a Key, &'a mut Value)),
+	MapIntoIter(IntoIter, (Key, Value))
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Inst {
@@ -436,9 +516,7 @@ pub struct NotFound;
 pub struct Struct(Box<[Value]>);
 impl Struct {
 	pub fn new(field_count: u16) -> Self {
-		let mut fields = Vec::with_capacity(field_count as usize);
-		fields.fill(Value::None);
-		Self(fields.into_boxed_slice())
+		Self(alloc_crate::vec![Value::None; field_count as usize].into_boxed_slice())
 	}
 	pub fn len(&self) -> u16 {
 		self.0.len() as u16
@@ -467,13 +545,13 @@ impl Struct {
 	pub fn into_fields(self) -> Box<[Value]> {
 		self.0
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &Value> + ExactSizeIterator {
+	pub fn iter(&self) -> core::slice::Iter<'_, Value> {
 		self.0.iter()
 	}
-	pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Value> + ExactSizeIterator {
+	pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, Value> {
 		self.0.iter_mut()
 	}
-	pub fn into_iter(self) -> impl Iterator<Item = Value> + ExactSizeIterator {
+	pub fn into_iter(self) -> alloc_crate::vec::IntoIter<Value> {
 		self.0.into_iter()
 	}
 }
@@ -575,6 +653,11 @@ impl Any {
 	pub fn take_value(&mut self) -> Value {
 		self.0.typeid = TypeId::NONE;
 		core::mem::take(&mut self.0.value)
+	}
+}
+impl Display for Any {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		self.0.value.fmt(f)
 	}
 }
 

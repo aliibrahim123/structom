@@ -67,7 +67,7 @@ impl GenericParams {
 	pub fn as_slice(&self) -> &[GenericParam] {
 		&self.0
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &GenericParam> + ExactSizeIterator {
+	pub fn iter(&self) -> core::slice::Iter<'_, GenericParam> {
 		self.0.iter()
 	}
 }

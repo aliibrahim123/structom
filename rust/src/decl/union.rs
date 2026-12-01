@@ -173,7 +173,7 @@ impl Union {
 	pub fn variants(&self) -> &[Variant] {
 		&self.variants.items
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &Variant> + ExactSizeIterator {
+	pub fn variants_iter(&self) -> core::slice::Iter<'_, Variant> {
 		self.variants.items.iter()
 	}
 }

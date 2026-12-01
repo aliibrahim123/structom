@@ -5,7 +5,7 @@ use core::{
 	pin::Pin,
 };
 
-use alloc_crate::{boxed::Box, string::ToString, vec::Vec};
+use alloc_crate::{boxed::Box, prelude::v1::println, string::ToString, vec::Vec};
 use compact_str::CompactString;
 use hashbrown::hash_map::Entry;
 
@@ -115,6 +115,9 @@ impl List {
 	pub fn files(&self) -> &[DeclFileBox] {
 		&self.files
 	}
+	pub fn files_iter(&self) -> core::slice::Iter<'_, DeclFileBox> {
+		self.files.iter()
+	}
 }
 impl DeclProv for List {
 	fn import_file<'file>(
@@ -139,7 +142,7 @@ struct ListIndex {
 	ns_index: HashMap<DeclNs, usize>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct GrowableList {
 	files: UnsafeCell<Vec<DeclFileBox>>,
 	index: RefCell<ListIndex>,
@@ -181,19 +184,11 @@ impl GrowableList {
 	fn index_file(&self, ind: usize) -> Option<&DeclFileBox> {
 		unsafe { (&*self.files.get()).get(ind) }
 	}
-	pub fn files(&self) -> impl Iterator<Item = &DeclFile> {
-		struct Iter<'a> {
-			list: &'a GrowableList,
-			ind: usize,
-		}
-		impl<'a> Iterator for Iter<'a> {
-			type Item = &'a DeclFile;
-			fn next(&mut self) -> Option<Self::Item> {
-				let file = self.list.index_file(self.ind).map(|v| v.deref());
-				file.inspect(|_| self.ind += 1)
-			}
-		}
-		Iter { list: self, ind: 0 }
+	pub fn files(&self) -> GListFiles<'_> {
+		GListFiles { list: self, ind: 0, end: self.file_count() }
+	}
+	pub fn file_count(&self) -> usize {
+		unsafe { (&*self.files.get()).len() }
 	}
 }
 impl DeclProv for GrowableList {
@@ -212,6 +207,46 @@ impl DeclProv for GrowableList {
 	fn get_file_box(&self, ns: DeclNs) -> Option<DeclFileBox> {
 		let ns_index = &self.index.borrow().ns_index;
 		ns_index.get(&ns).map(|&index| self.index_file(index).unwrap().clone())
+	}
+}
+impl Debug for GrowableList {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("GrowableList")
+			.field("files", &unsafe { &*self.files.get() })
+			.field("index", &*self.index.borrow())
+			.finish()
+	}
+}
+#[derive(Debug, Clone)]
+pub struct GListFiles<'a> {
+	list: &'a GrowableList,
+	ind: usize,
+	end: usize,
+}
+impl<'a> Iterator for GListFiles<'a> {
+	type Item = &'a DeclFile;
+	fn next(&mut self) -> Option<Self::Item> {
+		if self.ind >= self.end {
+			return None;
+		}
+		let file = self.list.index_file(self.ind).unwrap().deref();
+		self.ind += 1;
+		Some(file)
+	}
+}
+impl<'a> ExactSizeIterator for GListFiles<'a> {
+	fn len(&self) -> usize {
+		self.end - self.ind
+	}
+}
+impl<'a> DoubleEndedIterator for GListFiles<'a> {
+	fn next_back(&mut self) -> Option<Self::Item> {
+		if self.ind >= self.end {
+			return None;
+		}
+		let file = self.list.index_file(self.end - 1).unwrap().deref();
+		self.end -= 1;
+		Some(file)
 	}
 }
 
@@ -237,6 +272,9 @@ impl BatchList {
 	}
 	pub fn files(&self) -> &[DeclFileBox] {
 		&self.files
+	}
+	pub fn files_iter(&self) -> core::slice::Iter<'_, DeclFileBox> {
+		self.files.iter()
 	}
 }
 impl DeclProv for BatchList {
@@ -340,8 +378,11 @@ impl FsProv {
 	pub fn root(&self) -> &Path {
 		&self.root
 	}
-	pub fn files(&self) -> impl Iterator<Item = &DeclFile> {
+	pub fn files(&self) -> GListFiles<'_> {
 		self.list.files()
+	}
+	pub fn files_count(&self) -> usize {
+		self.list.file_count()
 	}
 }
 #[cfg(feature = "fs-provider")]

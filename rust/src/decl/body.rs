@@ -134,7 +134,7 @@ impl Fields {
 	pub fn as_slice(&self) -> &[Field] {
 		&self.fields.items
 	}
-	pub fn iter(&self) -> impl Iterator<Item = &Field> + ExactSizeIterator {
+	pub fn iter(&self) -> core::slice::Iter<'_, Field> {
 		self.fields.items.iter()
 	}
 	pub fn finalize(&mut self) -> Result<(), UnassignedSpace> {
