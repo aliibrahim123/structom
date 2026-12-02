@@ -22,7 +22,12 @@
 						"rich-bint",
 						"rich-dec",
 						"rich-color",
-						"fs-provider"
+						"fs-provider",
+						"chrono",
+						"jiff",
+						"num-bigint",
+						"bigdecimal",
+						"uuid"
 					]
 				}
 			}
