@@ -1238,7 +1238,7 @@ A `map` can contain at most `4.2 billion (2^32 -1)` items, spanning at most `16G
 Keys are compared for equality based on their types:
 
 - **Integers, `bool`s**: by their numeric values.
-- **Floats**: by the IEEE 754 [total order](https://en.wikipedia.org/wiki/IEEE_754#Total-ordering_predicate), `nan` keys are not allowed.
+- **Floats**: by the IEEE 754 [total order](https://en.wikipedia.org/wiki/IEEE_754#Total-ordering_predicate), `nan` keys are normalized into quite `nan` with sign and remaining bits `0`.
 - **`list`, `arr`**: by their items.
 - **`str`**: as a `list<u8>`.
 - **`map`**: as a `list<(key, value)>`.

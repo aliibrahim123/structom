@@ -1,12 +1,10 @@
 use core::{
 	fmt::{Debug, Display},
-	hash::Hash,
-	ops::{Deref, DerefMut},
+	hash::{BuildHasher, Hash},
+	ops::{Deref, DerefMut, Index, IndexMut},
 };
 
-use alloc_crate::{boxed::Box, prelude::v1::vec, vec::Vec};
-#[cfg(feature = "chrono")]
-use chrono::prelude::Timelike;
+use alloc_crate::{borrow::Cow, boxed::Box, prelude::v1::vec, string::String, vec::Vec};
 use compact_str::CompactString;
 
 use crate::{
@@ -14,25 +12,29 @@ use crate::{
 		items::{FieldId, TypeId, VariantTag},
 		rich::Metadata,
 	},
-	utils::{HashMap, Hasher},
+	utils::Hasher,
 };
 
 macro_rules! from_impl {
-	($(@[$($arg:tt)*])? $from:ty => $to:ty as $var:ident) => {
-		from_impl!($(@[$($arg)*])? $from => $to as $var, |value| value);
+	($(@[$($arg:tt)*])? $from:ty => $to:ty as $var:ident $(where { $($where:tt)* })?) => {
+		from_impl!($(@[$($arg)*])? $from => $to as $var $(where { $($where)* })?, |value| value);
 	};
-	($(@[$($arg:tt)*])? $from:ty => $to:ty as $var:ident, |$value:ident| $($expr:tt)*) => {
-		impl$(<$($arg)*>)? From<$from> for $to {
+	($(@[$($arg:tt)*])? $from:ty => $to:ty as $var:ident $(where { $($where:tt)* })?,
+		|$value:ident| $($expr:tt)*
+	) => {
+		impl$(<$($arg)*>)? From<$from> for $to $(where $($where)*)? {
 			fn from($value: $from) -> Self {
 				<$to>::$var($($expr)*)
 			}
 		}
 	};
-	($(@[$($arg:tt)*])? $from:ty => $to:ty) => {
+	($(@[$($arg:tt)*])? $from:ty => $to:ty $(where { $($where:tt)* })?) => {
 		from_impl!($(@[$($arg)*])? $from => $to, |value| value);
 	};
-	($(@[$($arg:tt)*])? $from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
-		impl$(<$($arg)*>)? From<$from> for $to {
+	($(@[$($arg:tt)*])? $from:ty => $to:ty $(where { $($where:tt)* })?,
+		|$value:ident| $($expr:tt)*
+	) => {
+		impl$(<$($arg)*>)? From<$from> for $to $(where $($where)*)? {
 			fn from($value: $from) -> Self {
 				$($expr)*
 			}
@@ -40,11 +42,11 @@ macro_rules! from_impl {
 	};
 }
 macro_rules! try_from_impl {
-	($from:ident as $var:ident => $to:ty) => {
-		try_from_impl!($from as $var => $to, |value| value);
+	($(@[$($arg:tt)*])? $from:ident as $var:ident => $to:ty) => {
+		try_from_impl!($(@[$($arg)*])? $from as $var => $to, |value| value);
 	};
-	($from:ident as $var:ident => $to:ty, |$value:ident| $($expr:tt)*) => {
-		impl TryFrom<$from> for $to {
+	($(@[$($arg:tt)*])? $from:ident as $var:ident => $to:ty, |$value:ident| $($expr:tt)*) => {
+		impl$(<$($arg)*>)? TryFrom<$from> for $to {
 			type Error = ();
 			fn try_from($value: $from) -> Result<$to, ()> {
 				match $value {
@@ -54,8 +56,8 @@ macro_rules! try_from_impl {
 			}
 		}
 	};
-	($from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
-		impl TryFrom<$from> for $to {
+	($(@[$($arg:tt)*])? $from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
+		impl$(<$($arg)*>)? TryFrom<$from> for $to {
 			type Error = ();
 			fn try_from($value: $from) -> Result<$to, ()> {
 				$($expr)*
@@ -64,7 +66,7 @@ macro_rules! try_from_impl {
 	};
 }
 macro_rules! partial_eq_impl {
-	($a:ty as $var:ident == $b:ty, |$a_v:ident, $b_v:ident| $($expr:tt)*) => {
+	($a:ident as $var:ident == $b:ty, |$a_v:ident, $b_v:ident| $($expr:tt)*) => {
 		impl PartialEq<$b> for $a {
 			fn eq(&self, $b_v: &$b) -> bool {
 				match self {
@@ -74,8 +76,14 @@ macro_rules! partial_eq_impl {
 			}
 		}
 	};
-	($a:ident == $b:ty, |$a_v:ident, $b_v:ident| $($expr:tt)*) => {
-		impl PartialEq<$b> for $a {
+	($a:ident as $var:ident == $b:ty) => {
+		partial_eq_impl!($a as $var == $b, |a, b| a == b);
+	};
+	(
+		$(@[$($arg:tt)*])? $a:ident == $b:ty $(where { $($where:tt)* })?,
+		|$a_v:ident, $b_v:ident| $($expr:tt)*
+	) => {
+		impl$(<$($arg)*>)? PartialEq<$b> for $a $(where $($where)*)? {
 			fn eq(&self, $b_v: &$b) -> bool {
 				let $a_v = self;
 				$($expr)*
@@ -84,7 +92,7 @@ macro_rules! partial_eq_impl {
 	};
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Hash, Eq, Default)]
 pub enum Value {
 	#[default]
 	None,
@@ -92,63 +100,461 @@ pub enum Value {
 	Uint(Uint),
 	Int(Int),
 	Float(Float),
+
 	Arr(Box<[Value]>),
 	Bytes(Vec<u8>),
 	List(Vec<Value>),
 	Str(CompactString),
 	Map(Map),
+
 	Inst(Inst),
 	Dur(Dur),
 	Bint(Bint),
 	Dec(Box<Dec>),
 	Uuid(Uuid),
 	Color(Color),
+
 	Struct(Struct),
-	Var(Var),
+	Variant(Variant),
 	Any(Any),
 }
 impl Value {
-	pub fn into_map(self) -> Option<Map> {
+	pub fn bytes(bytes: impl IntoIterator<Item = u8>) -> Self {
+		Self::Bytes(bytes.into_iter().collect())
+	}
+	pub fn list<T: Into<Value>>(list: impl IntoIterator<Item = T>) -> Self {
+		Self::List(list.into_iter().map(T::into).collect())
+	}
+	pub fn arr<T: Into<Value>>(arr: impl IntoIterator<Item = T>) -> Self {
+		Self::Arr(arr.into_iter().map(T::into).collect())
+	}
+	pub fn map<K: Into<Value>, V: Into<Value>>(
+		iter: impl IntoIterator<Item = (K, V)>,
+	) -> Self {
+		Self::Map(iter.into_iter().map(|(k, v)| (k.into(), v.into())).collect())
+	}
+	pub fn take(&mut self) -> Self {
+		core::mem::take(self)
+	}
+	pub fn typeid(&self) -> Option<TypeId> {
+		Some(match self {
+			Self::None => TypeId::NONE,
+			Self::Bool(_) => TypeId::BOOL,
+			Self::Uint(uint) => match uint {
+				Uint::U8(_) => TypeId::U8,
+				Uint::U16(_) => TypeId::U16,
+				Uint::U32(_) => TypeId::U32,
+				Uint::U64(_) => TypeId::U64,
+			},
+			Self::Int(int) => match int {
+				Int::I8(_) => TypeId::I8,
+				Int::I16(_) => TypeId::I16,
+				Int::I32(_) => TypeId::I32,
+				Int::I64(_) => TypeId::I64,
+			},
+			Self::Float(float) => match float {
+				#[cfg(feature = "f16")]
+				Float::F16(_) => TypeId::F16,
+				Float::F32(_) => TypeId::F32,
+				Float::F64(_) => TypeId::F64,
+			},
+
+			Self::Arr(arr) => {
+				let len = u16::try_from(arr.len()).ok()?;
+				TypeId::arr(common_typeid(arr.iter()), len)
+			}
+			Self::Bytes(_) => TypeId::list(TypeId::U8),
+			Self::List(list) => TypeId::list(common_typeid(list.iter())),
+			Self::Str(_) => TypeId::STR,
+			Self::Map(map) => {
+				TypeId::map(common_typeid(map.keys()), common_typeid(map.values()))
+			}
+
+			Self::Inst(_) => TypeId::INST,
+			Self::Dur(_) => TypeId::DUR,
+			Self::Bint(_) => TypeId::BINT,
+			Self::Dec(_) => TypeId::DEC,
+			Self::Uuid(_) => TypeId::UUID,
+			Self::Color(_) => TypeId::COLOR,
+
+			Self::Struct(_) | Self::Variant(_) => return None,
+			Self::Any(_) => TypeId::ANY,
+		})
+	}
+	pub fn unwrap(self) -> Self {
 		match self {
-			Value::Map(map) => Some(map),
-			_ => None,
+			Value::Any(any) => any.into_value(),
+			_ => self,
 		}
 	}
-	pub fn as_list(&self) -> Option<&[Value]> {
+	pub fn unwrap_ref(&self) -> &Self {
 		match self {
-			Value::List(list) => Some(list),
-			_ => None,
+			Value::Any(any) => any.value(),
+			_ => self,
 		}
 	}
-	pub fn as_str(&self) -> Option<&str> {
+	pub fn unwrap_mut(&mut self) -> &mut Self {
 		match self {
-			Value::Str(str) => Some(str),
-			_ => None,
+			Value::Any(any) => any.value_mut(),
+			_ => self,
 		}
 	}
-	pub fn as_struct_mut(&mut self) -> Option<&mut Struct> {
+	pub fn into_type<T: TryFrom<Value>>(self) -> Option<T> {
+		self.try_into().ok()
+	}
+	pub fn into_option<T: TryFrom<Value>>(self) -> Option<Option<T>> {
+		if self == Value::None { Some(None) } else { T::try_from(self).ok().map(Some) }
+	}
+}
+fn common_typeid<'a>(mut iter: impl Iterator<Item = &'a Value>) -> TypeId {
+	let Some(first) = iter.next().and_then(Value::typeid) else { return TypeId::ANY };
+	if iter.all(|val| val.typeid().as_ref() == Some(&first)) {
+		first
+	} else {
+		TypeId::ANY
+	}
+}
+macro_rules! value_is {
+	[$($(#[$($attr:tt)*])? $name:ident($var:ident $($rest:tt)*)),* $(,)?] => {
+		impl Value {
+			$($(#[$($attr)*])? pub fn $name(&self) -> bool {
+				matches!(self, Value::$var $($rest)*)
+			})*
+		}
+	};
+}
+value_is![
+	is_none(None),
+	is_uint(Uint(_)),
+	is_int(Uint(_)),
+	is_float(Uint(_)),
+
+	is_u8(Uint(uint) if uint.is_u8()),
+	is_u16(Uint(uint) if uint.is_u16()),
+	is_u32(Uint(uint) if uint.is_u32()),
+	is_u64(Uint(uint) if uint.is_u64()),
+	is_i8(Int(int) if int.is_i8()),
+	is_i16(Int(int) if int.is_i16()),
+	is_i32(Int(int) if int.is_i32()),
+	is_i64(Int(int) if int.is_i64()),
+	#[cfg(feature = "f16")]
+	is_f16(Float(float) if float.is_f16()),
+	is_f32(Float(float) if float.is_f32()),
+	is_f64(Float(float) if float.is_f64()),
+
+	is_str(Str(_)),
+	is_list(List(_)),
+	is_arr(Arr(_)),
+	is_bytes(Bytes(_)),
+	is_map(Map(_)),
+
+	is_inst(Inst(_)),
+	is_dur(Dur(_)),
+	is_bint(Bint(_)),
+	is_dec(Dec(_)),
+	is_uuid(Uuid(_)),
+	is_color(Color(_)),
+
+	is_struct(Struct(_)),
+	is_variant(Variant(_)),
+	is_any(Any(_)),
+];
+macro_rules! value_as {
+	(@one $v:ident, $(#[$($attr:tt)*])? $name:ident($(&$m:tt)? $($var:ident)|+ => $to:ty)) => {
+		value_as!(@one $v, $name($(&$m)? $($var)|+ => $to, $v));
+	};
+	(@one $v:ident, $(#[$($attr:tt)*])? $name:ident($(&$m:tt)? $($var:ident)|+ => $to:ty, $into:expr)) => {
+		$(#[$($attr)*])? pub fn $name(&$($m)? self) -> Option<$to> {
+			match self {
+				$(Self::$var($v) => Some($into),)+
+				_ => None,
+			}
+		}
+	};
+	($v:ident, [$($(#[$($attr:tt)*])? $name:ident($($args:tt)*)),* $(,)?]) => {
+		impl Value {
+			$(value_as!(@one $v, $(#[$($attr)*])? $name($($args)*));)*
+		}
+	};
+}
+macro_rules! value_as_int {
+	[$($name:ident ($ty:ty)),* $(,)?] => {
+		impl Value {
+			$(pub fn $name(&self) -> Option<$ty> {
+				match self {
+					Self::Uint(value) => value.as_u64().try_into().ok(),
+					Self::Int(value) => value.as_i64().try_into().ok(),
+					_ => None,
+				}
+			})*
+		}
+	};
+}
+value_as_int![
+	as_u8(u8),
+	as_u16(u16),
+	as_u32(u32),
+	as_u64(u64),
+	as_i8(i8),
+	as_i16(i16),
+	as_i32(i32),
+	as_i64(i64),
+];
+value_as!(value, [
+	as_bool(Bool => bool, *value),
+	as_uint(Uint => Uint, *value),
+	as_int(Int => Int, *value),
+	as_float(Float => Float, *value),
+
+	#[cfg(feature = "f16")]
+	as_f16(Float => half::f16, value.as_f16()),
+	as_f32(Float => f32, value.as_f32()),
+	as_f64(Float => f64, value.as_f64()),
+
+	as_slice(List | Arr => &[Value]),
+	as_slice_mut(&mut List | Arr => &mut [Value]),
+	as_list_mut(&mut List => &mut Vec<Value>),
+	as_bytes(Bytes => &[u8]),
+	as_bytes_mut(&mut Bytes => &mut [u8]),
+	as_str(Str => &str),
+	as_compact_str(Str => &CompactString),
+	as_str_mut(&mut Str => &mut CompactString),
+	as_map(Map => &Map),
+	as_map_mut(&mut Map => &mut Map),
+
+	as_inst(Inst => Inst, *value),
+	as_dur(Dur => Dur, *value),
+	as_bint(Bint => &Bint),
+	as_dec(Dec => &Dec),
+	as_uuid(Uuid => Uuid, *value),
+	as_color(Color => Color, *value),
+
+	as_struct(Struct => &Struct),
+	as_struct_mut(&mut Struct => &mut Struct),
+	as_variant(Variant => &Variant),
+	as_variant_mut(&mut Variant => &mut Variant),
+	as_any(Any => &Any),
+	as_any_mut(&mut Any => &mut Any),
+]);
+
+macro_rules! value_into {
+	($v:ident, [$($name:ident($var:ident => $to:ty $(, $into:expr)?)),* $(,)?]) => {
+		impl Value {
+			$(pub fn $name(self) -> Option<$to> {
+				match self {
+					Self::$var($v) => Some(value_into!(@expr $v $(, $into)?)),
+					_ => None,
+				}
+			})*
+		}
+	};
+	(@expr $v:ident) => { $v };
+	(@expr $v:ident, $into:expr) => { $into };
+}
+
+value_into!(value, [
+	into_arr(Arr => Box<[Value]>),
+	into_bytes(Bytes => Vec<u8>),
+	into_list(List => Vec<Value>),
+	into_str(Str => CompactString),
+	into_string(Str => String, value.into()),
+	into_map(Map => Map),
+	into_bint(Bint => Bint),
+	into_dec(Dec => Dec, *value),
+	into_struct(Struct => Struct),
+	into_variant(Variant => Variant),
+	into_any(Any => Any),
+]);
+
+from_impl!(bool => Value as Bool);
+from_impl!(Uint => Value as Uint);
+from_impl!(Int => Value as Int);
+from_impl!(Float => Value as Float);
+
+try_from_impl!(Value as Bool => bool);
+try_from_impl!(Value as Uint => Uint);
+try_from_impl!(Value as Int => Int);
+try_from_impl!(Value as Float => Float);
+
+from_impl!(u8 => Value as Uint, |value| Uint::U8(value));
+from_impl!(u16 => Value as Uint, |value| Uint::U16(value));
+from_impl!(u32 => Value as Uint, |value| Uint::U32(value));
+from_impl!(u64 => Value as Uint, |value| Uint::U64(value));
+from_impl!(i8 => Value as Int, |value| Int::I8(value));
+from_impl!(i16 => Value as Int, |value| Int::I16(value));
+from_impl!(i32 => Value as Int, |value| Int::I32(value));
+from_impl!(i64 => Value as Int, |value| Int::I64(value));
+#[cfg(feature = "f16")]
+from_impl!(half::f16 => Value as Float, |value| Float::f16(value));
+from_impl!(f32 => Value as Float, |value| Float::f32(value));
+from_impl!(f64 => Value as Float, |value| Float::f64(value));
+
+try_from_impl!(Value as Uint => u8, |value| value.as_u8().ok_or(())?);
+try_from_impl!(Value as Uint => u16, |value| value.as_u16().ok_or(())?);
+try_from_impl!(Value as Uint => u32, |value| value.as_u32().ok_or(())?);
+try_from_impl!(Value as Uint => u64, |value| value.as_u64());
+try_from_impl!(Value as Int => i8, |value| value.as_i8().ok_or(())?);
+try_from_impl!(Value as Int => i16, |value| value.as_i16().ok_or(())?);
+try_from_impl!(Value as Int => i32, |value| value.as_i32().ok_or(())?);
+try_from_impl!(Value as Int => i64, |value| value.as_i64());
+#[cfg(feature = "f16")]
+try_from_impl!(Value as Float => half::f16, |value| value.as_f16());
+try_from_impl!(Value as Float => f32, |value| value.as_f32());
+try_from_impl!(Value as Float => f64, |value| value.as_f64());
+
+from_impl!(
+	@[T: Into<Value>] Vec<T> => Value as List,
+	|value| value.into_iter().map(T::into).collect()
+);
+from_impl!(
+	@[T: Into<Value>, const N: usize] [T; N] => Value as Arr,
+	|value| value.into_iter().map(T::into).collect()
+);
+from_impl!(
+	@[T] Box<[T]> => Value as Arr where { Value: From<T> },
+	|value| value.into_vec().into_iter().map(Value::from).collect()
+);
+from_impl!(&str => Value as Str, |value| value.into());
+from_impl!(String => Value as Str, |value| value.into());
+from_impl!(Box<str> => Value as Str, |value| value.into());
+from_impl!(Cow<'_, str> => Value as Str, |value| value.into());
+from_impl!(CompactString => Value as Str);
+
+impl<T: TryFrom<Value>> TryFrom<Value> for Vec<T> {
+	type Error = ();
+	fn try_from(value: Value) -> Result<Self, Self::Error> {
+		match value {
+			Value::Arr(arr) => {
+				arr.into_iter().map(T::try_from).collect::<Result<_, _>>().map_err(|_| ())
+			}
+			Value::List(l) => {
+				l.into_iter().map(T::try_from).collect::<Result<_, _>>().map_err(|_| ())
+			}
+			_ => Err(()),
+		}
+	}
+}
+impl<T: TryFrom<Value>, const N: usize> TryFrom<Value> for [T; N] {
+	type Error = ();
+	fn try_from(value: Value) -> Result<Self, ()> {
+		let v: Vec<T> = value.try_into()?;
+		v.try_into().map_err(|_| ())
+	}
+}
+try_from_impl!(Value as Str => String, |value| value.into());
+try_from_impl!(Value as Str => Box<str>, |value| value.into());
+try_from_impl!(Value as Str => CompactString, |value| value.into());
+
+from_impl!(Inst => Value as Inst);
+from_impl!(Dur => Value as Dur);
+from_impl!(Uuid => Value as Uuid);
+from_impl!(Color => Value as Color);
+from_impl!(Bint => Value as Bint);
+from_impl!(Dec => Value as Dec, |value| Box::new(value));
+
+try_from_impl!(Value as Inst => Inst);
+try_from_impl!(Value as Dur => Dur);
+try_from_impl!(Value as Uuid => Uuid);
+try_from_impl!(Value as Color => Color);
+try_from_impl!(Value as Bint => Bint);
+try_from_impl!(Value as Dec => Dec, |value| *value);
+
+from_impl!(Map => Value as Map);
+from_impl!(Struct => Value as Struct);
+from_impl!(Variant => Value as Variant);
+from_impl!(Any => Value as Any);
+
+try_from_impl!(Value as Map => Map);
+try_from_impl!(Value as Struct => Struct);
+try_from_impl!(Value as Variant => Variant);
+try_from_impl!(Value as Any => Any);
+
+from_impl!(
+	@[T] Option<T> => Value where { Value: From<T> },
+	|value| value.map_or(Value::None, Value::from)
+);
+
+from_impl!(() => Value, |_value| Value::None);
+from_impl!(Box<Value> => Value, |value| *value);
+
+impl PartialEq<()> for Value {
+	fn eq(&self, _other: &()) -> bool {
+		matches!(self, Self::None)
+	}
+}
+
+partial_eq_impl!(Value as Bool == bool);
+partial_eq_impl!(Value as Uint == Uint);
+partial_eq_impl!(Value as Int == Int);
+partial_eq_impl!(Value as Float == Float);
+
+partial_eq_impl!(Value == u8, |a, b| a.as_u8() == Some(*b));
+partial_eq_impl!(Value == u16, |a, b| a.as_u16() == Some(*b));
+partial_eq_impl!(Value == u32, |a, b| a.as_u32() == Some(*b));
+partial_eq_impl!(Value == u64, |a, b| a.as_u64() == Some(*b));
+partial_eq_impl!(Value == i8, |a, b| a.as_i8() == Some(*b));
+partial_eq_impl!(Value == i16, |a, b| a.as_i16() == Some(*b));
+partial_eq_impl!(Value == i32, |a, b| a.as_i32() == Some(*b));
+partial_eq_impl!(Value == i64, |a, b| a.as_i64() == Some(*b));
+
+#[cfg(feature = "f16")]
+partial_eq_impl!(Value as Float == half::f16);
+partial_eq_impl!(Value as Float == f32);
+partial_eq_impl!(Value as Float == f64);
+
+partial_eq_impl!(Value as Str == str);
+partial_eq_impl!(Value as Str == &str);
+partial_eq_impl!(Value as Str == String);
+partial_eq_impl!(Value as Str == Box<str>);
+partial_eq_impl!(Value as Str == Cow<'_, str>);
+partial_eq_impl!(Value as Str == CompactString);
+
+impl<T> PartialEq<[T]> for Value
+where
+	Value: PartialEq<T>,
+{
+	fn eq(&self, other: &[T]) -> bool {
 		match self {
-			Value::Struct(struct_) => Some(struct_),
-			_ => None,
+			Self::Arr(arr) => {
+				arr.len() == other.len() && arr.iter().zip(other).all(|(a, b)| a == b)
+			}
+			Self::List(list) => {
+				list.len() == other.len() && list.iter().zip(other).all(|(a, b)| a == b)
+			}
+			Self::Bytes(bytes) => {
+				bytes.len() == other.len()
+					&& bytes.iter().zip(other).all(|(a, b)| Self::from(*a) == *b)
+			}
+			_ => false,
 		}
 	}
 }
 
-impl Eq for Value {}
-impl Hash for Value {
-	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-		todo!()
-	}
-}
+partial_eq_impl!(@[T] Value == Vec<T> where { Value: PartialEq<T> }, |a, b| a == b.as_slice());
+partial_eq_impl!(@[T] Value == Box<[T]> where { Value: PartialEq<T> }, |a, b| a == &b[..]);
+partial_eq_impl!(
+	@[T, const N: usize] Value == [T; N] where { Value: PartialEq<T> },
+	|a, b| a == &b[..]
+);
 
-#[derive(Debug, Clone, PartialEq, Default, Eq, Hash)]
-pub struct Key(Value);
-impl Deref for Key {
-	type Target = Value;
-	fn deref(&self) -> &Self::Target {
-		&self.0
+partial_eq_impl!(Value as Map == Map);
+partial_eq_impl!(Value as Inst == Inst);
+partial_eq_impl!(Value as Dur == Dur);
+partial_eq_impl!(Value as Bint == Bint);
+partial_eq_impl!(Value as Dec == Dec, |a, b| **a == *b);
+partial_eq_impl!(Value as Uuid == Uuid);
+partial_eq_impl!(Value as Color == Color);
+
+partial_eq_impl!(Value as Struct == Struct);
+partial_eq_impl!(Value as Variant == Variant);
+partial_eq_impl!(Value as Any == Any);
+
+partial_eq_impl!(@[T] Value == Option<T> where { Value: PartialEq<T> }, |a, b| {
+	match b {
+		None => matches!(a, Self::None),
+		Some(val) => a == val,
 	}
-}
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Uint {
@@ -158,6 +564,18 @@ pub enum Uint {
 	U64(u64),
 }
 impl Uint {
+	pub fn is_u8(self) -> bool {
+		matches!(self, Uint::U8(_))
+	}
+	pub fn is_u16(self) -> bool {
+		matches!(self, Uint::U16(_))
+	}
+	pub fn is_u32(self) -> bool {
+		matches!(self, Uint::U32(_))
+	}
+	pub fn is_u64(self) -> bool {
+		matches!(self, Uint::U64(_))
+	}
 	pub fn as_u8(self) -> Option<u8> {
 		self.as_u64().try_into().ok()
 	}
@@ -222,6 +640,18 @@ pub enum Int {
 	I64(i64),
 }
 impl Int {
+	pub fn is_i8(self) -> bool {
+		matches!(self, Int::I8(_))
+	}
+	pub fn is_i16(self) -> bool {
+		matches!(self, Int::I16(_))
+	}
+	pub fn is_i32(self) -> bool {
+		matches!(self, Int::I32(_))
+	}
+	pub fn is_i64(self) -> bool {
+		matches!(self, Int::I64(_))
+	}
 	pub fn as_i8(self) -> Option<i8> {
 		self.as_i64().try_into().ok()
 	}
@@ -307,6 +737,35 @@ impl Default for Float {
 }
 impl Float {
 	#[cfg(feature = "f16")]
+	pub const F16_NAN_VALUE: half::f16 = half::f16::from_bits(0x7e00);
+	pub const F32_NAN_VALUE: f32 = f32::from_bits(0x7fc0_0000);
+	pub const F64_NAN_VALUE: f64 = f64::from_bits(0x7ff8_0000_0000_0000);
+	#[cfg(feature = "f16")]
+	pub const F16_NAN: Float = Float::F16(Float::F16_NAN_VALUE);
+	pub const F32_NAN: Float = Float::F32(Float::F32_NAN_VALUE);
+	pub const F64_NAN: Float = Float::F64(Float::F64_NAN_VALUE);
+	#[cfg(feature = "f16")]
+	pub fn f16(value: half::f16) -> Self {
+		Float::F16(if value.is_nan() { Float::F16_NAN_VALUE } else { value })
+	}
+	pub fn f32(value: f32) -> Self {
+		Float::F32(if value.is_nan() { Float::F32_NAN_VALUE } else { value })
+	}
+	pub fn f64(value: f64) -> Self {
+		Float::F64(if value.is_nan() { Float::F64_NAN_VALUE } else { value })
+	}
+
+	#[cfg(feature = "f16")]
+	pub fn is_f16(self) -> bool {
+		matches!(self, Float::F16(_))
+	}
+	pub fn is_f32(self) -> bool {
+		matches!(self, Float::F32(_))
+	}
+	pub fn is_f64(self) -> bool {
+		matches!(self, Float::F64(_))
+	}
+	#[cfg(feature = "f16")]
 	pub fn as_f16(self) -> half::f16 {
 		match self {
 			#[cfg(feature = "f16")]
@@ -370,9 +829,9 @@ impl Display for Float {
 }
 
 #[cfg(feature = "f16")]
-from_impl!(half::f16 => Float as F16);
-from_impl!(f32 => Float as F32);
-from_impl!(f64 => Float as F64);
+from_impl!(half::f16 => Float, |value| Float::f16(value));
+from_impl!(f32 => Float, |value| Float::f32(value));
+from_impl!(f64 => Float, |value| Float::f64(value));
 #[cfg(feature = "f16")]
 from_impl!(Float => half::f16, |value| value.as_f16());
 from_impl!(Float => f32, |value| value.as_f32());
@@ -385,9 +844,9 @@ partial_eq_impl!(Float == f64, |a, b| a.as_f64() == *b);
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Map(Box<MapRep>);
 #[cfg(not(feature = "indexmap"))]
-type MapRep = HashMap<Key, Value>;
+type MapRep = HashMap<Value, Value>;
 #[cfg(feature = "indexmap")]
-type MapRep = indexmap::IndexMap<Key, Value, Hasher>;
+type MapRep = indexmap::IndexMap<Value, Value, Hasher>;
 impl Map {
 	pub fn new() -> Self {
 		Self(Box::new(MapRep::default()))
@@ -401,26 +860,26 @@ impl Map {
 	pub fn is_empty(&self) -> bool {
 		self.0.is_empty()
 	}
-	pub fn get(&self, key: &Key) -> Option<&Value> {
+	pub fn get(&self, key: &Value) -> Option<&Value> {
 		self.0.get(key)
 	}
-	pub fn get_mut(&mut self, key: &Key) -> Option<&mut Value> {
+	pub fn get_mut(&mut self, key: &Value) -> Option<&mut Value> {
 		self.0.get_mut(key)
 	}
-	pub fn contains_key(&self, key: &Key) -> bool {
+	pub fn contains_key(&self, key: &Value) -> bool {
 		self.0.contains_key(key)
 	}
-	pub fn insert(&mut self, key: Key, value: Value) -> Option<Value> {
+	pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
 		self.0.insert(key, value)
 	}
-	pub fn remove(&mut self, key: &Key) -> Option<Value> {
+	pub fn remove(&mut self, key: &Value) -> Option<Value> {
 		#[cfg(not(feature = "indexmap"))]
 		return self.0.remove(key);
 		#[cfg(feature = "indexmap")]
 		return self.0.swap_remove(key);
 	}
 	#[cfg(feature = "indexmap")]
-	pub fn remove_preserve_order(&mut self, key: &Key) -> Option<Value> {
+	pub fn remove_preserve_order(&mut self, key: &Value) -> Option<Value> {
 		self.0.shift_remove(key)
 	}
 	pub fn clear(&mut self) {
@@ -445,15 +904,45 @@ impl Map {
 		MapIntoIter(self.0.into_iter())
 	}
 }
+impl Index<&Value> for Map {
+	type Output = Value;
+	fn index(&self, index: &Value) -> &Self::Output {
+		self.0.index(index)
+	}
+}
+impl IndexMut<&Value> for Map {
+	fn index_mut(&mut self, index: &Value) -> &mut Self::Output {
+		self.0.index_mut(index)
+	}
+}
+impl Hash for Map {
+	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+		#[cfg(all(feature = "hardened", feature = "std"))]
+		let build = {
+			static S: alloc_crate::sync::OnceLock<
+				foldhash::quality::SeedableRandomState,
+			> = alloc_crate::sync::OnceLock::new();
+			S.get_or_init(foldhash::quality::SeedableRandomState::random)
+		};
+		#[cfg(not(all(feature = "hardened", feature = "std")))]
+		let build = foldhash::quality::FixedState::with_seed(0);
 
+		let mut combined: u64 = 0;
+		for (key, value) in self.iter() {
+			combined = combined.wrapping_add(build.hash_one((key, value)));
+		}
+		state.write_usize(self.len());
+		state.write_u64(combined);
+	}
+}
 macro_rules! map_iters {
 	 [$($name:ident $(<$life:lifetime>)? ($iter:ident, $item:ty)),*] => {
 		$(#[cfg(not(feature = "indexmap"))]
 		#[derive(Debug)]
-		pub struct $name$(<$life>)?(hashbrown::hash_map::$iter<$($life,)? Key, Value>);
+		pub struct $name$(<$life>)?(hashbrown::hash_map::$iter<$($life,)? Value, Value>);
 		#[cfg(feature = "indexmap")]
 		#[derive(Debug)]
-		pub struct $name$(<$life>)?(indexmap::map::$iter<$($life,)? Key, Value>);
+		pub struct $name$(<$life>)?(indexmap::map::$iter<$($life,)? Value, Value>);
 		impl$(<$life>)? Iterator for $name $(<$life>)? {
 			type Item = $item;
 			fn next(&mut self) -> Option<Self::Item> {
@@ -471,20 +960,20 @@ macro_rules! map_iters {
 	}
 }
 map_iters![
-	MapKeys<'a>(Keys, &'a Key),
+	MapKeys<'a>(Keys, &'a Value),
 	MapValues<'a>(Values, &'a Value),
 	MapValuesMut<'a>(ValuesMut, &'a mut Value),
-	MapIter<'a>(Iter, (&'a Key, &'a Value)),
-	MapIterMut<'a>(IterMut, (&'a Key, &'a mut Value)),
-	MapIntoIter(IntoIter, (Key, Value))
+	MapIter<'a>(Iter, (&'a Value, &'a Value)),
+	MapIterMut<'a>(IterMut, (&'a Value, &'a mut Value)),
+	MapIntoIter(IntoIter, (Value, Value))
 ];
-impl FromIterator<(Key, Value)> for Map {
-	fn from_iter<I: IntoIterator<Item = (Key, Value)>>(iter: I) -> Self {
+impl FromIterator<(Value, Value)> for Map {
+	fn from_iter<I: IntoIterator<Item = (Value, Value)>>(iter: I) -> Self {
 		Self(Box::new(MapRep::from_iter(iter)))
 	}
 }
-impl Extend<(Key, Value)> for Map {
-	fn extend<I: IntoIterator<Item = (Key, Value)>>(&mut self, iter: I) {
+impl Extend<(Value, Value)> for Map {
+	fn extend<I: IntoIterator<Item = (Value, Value)>>(&mut self, iter: I) {
 		self.0.extend(iter);
 	}
 }
@@ -725,11 +1214,11 @@ impl FromIterator<Value> for Struct {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Var {
+pub struct Variant {
 	tag: VariantTag,
 	body: Option<Box<Value>>,
 }
-impl Var {
+impl Variant {
 	pub fn unit(tag: VariantTag) -> Self {
 		Self { tag, body: None }
 	}
@@ -791,6 +1280,12 @@ impl Any {
 			metadata: Metadata::new(),
 			value: value.into(),
 		}))
+	}
+	pub fn wrap(value: Value) -> Option<Any> {
+		match value {
+			Value::Any(any) => Some(any),
+			_ => Some(Any::new(value.typeid()?, value)),
+		}
 	}
 	pub fn typeid(&self) -> &TypeId {
 		&self.0.typeid

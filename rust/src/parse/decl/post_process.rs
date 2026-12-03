@@ -26,7 +26,7 @@ use crate::{
 		value::parse_value,
 	},
 	utils::BoolExt,
-	value::{Key, Value},
+	value::Value,
 };
 
 #[derive(Debug)]
@@ -41,12 +41,6 @@ pub struct VarPostProc {
 	pub tag: VariantTag,
 	pub rich: PostRichDirectives,
 	pub fields_defaults: Vec<FieldDefault>,
-}
-#[derive(Debug)]
-pub enum PostProcKinded {
-	None,
-	Struct { fields_defaults: Vec<FieldDefault> },
-	Union { variants_procs: Vec<VarPostProc> },
 }
 
 #[derive(Debug)]
@@ -193,7 +187,7 @@ fn resolve_bitfield(
 fn resolve_unit_names<'a>(
 	names: &'a Value, unitfield: &UnitField, cur: &mut Cursor, span: Span,
 ) -> Vec<&'a str> {
-	let names_value = names.as_list().unwrap();
+	let names_value = names.as_slice().unwrap();
 	let mut names = Vec::with_capacity(names_value.len());
 	for name in names_value {
 		let name = name.as_str().unwrap();
