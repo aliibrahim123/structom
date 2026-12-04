@@ -1,3 +1,5 @@
+#[cfg(feature = "rich-bitfield")]
+use core::num::NonZeroU16;
 use core::{iter::repeat_n, mem, num::NonZeroUsize, ops::ControlFlow::Continue};
 
 use alloc_crate::{
@@ -7,13 +9,19 @@ use alloc_crate::{
 };
 use gramex::Matcher;
 
+#[cfg(feature = "rich-bitfield")]
+use crate::decl::rich::{BitField, BitFieldType, NotationError};
+#[cfg(feature = "rich-unitfield")]
+use crate::decl::{
+	private::unit_def_typeid,
+	rich::{Unit, UnitField},
+};
 use crate::{
 	decl::{
 		AssignError,
 		items::{DeclFileBuilder, FieldId, Fields, ItemId, SoftMut, TypeId, VariantTag},
-		private::unit_def_typeid,
 		provider::{LocalScope, Void},
-		rich::{BitField, BitFieldType, NotationError, RichNotation, Unit, UnitField},
+		rich::RichNotation,
 	},
 	parse::{
 		Span,
@@ -60,53 +68,6 @@ impl PostProcess {
 	}
 }
 
-fn report_bitfield_field_error(
-	cur: &mut Cursor, err: AssignError, name: &Ident, typespec_span: Span,
-	bitfield_span: Span,
-) {
-	match err {
-		AssignError::DuplicateName => {
-			cur.error(format!("multiple fields with the same name \"{name}\""), name.span)
-		}
-		AssignError::FullCapacity => {
-			cur.error("all bitfield size has been used".into(), bitfield_span)
-		}
-		AssignError::InvalidType => {
-			let ty = cur.src.source_of(typespec_span);
-			cur.error(format!("type \"{ty}\" is not a bitfield"), typespec_span)
-		}
-		_ => unreachable!(),
-	}
-}
-
-fn parse_bitfield_field(
-	cur: &mut Cursor, bitfield: &mut BitField, skip: bool, span: Span,
-	file: &mut DeclFileBuilder, scope: &mut Scope,
-) -> Option<()> {
-	let Some(name) = cur.ident() else { return None };
-	_ = cur.eat(Colon);
-	let start = cur.peek().map_or(Span::EMPTY, |t| t.span);
-
-	let type_ = if let Some((val, _)) = cur.try_int() {
-		BitFieldType::Atomic(val)
-	} else {
-		let ty = base::try_parse_typespec(cur, scope, false, &mut |cur, _| {
-			Continue(directiveless_meta(cur))
-		});
-		BitFieldType::Typed(ty.ok()?)
-	};
-	let type_span = start.join(cur.prev().span);
-
-	if !skip {
-		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, scope.prov)) {
-			Ok(_) => {}
-			Err(err) => report_bitfield_field_error(cur, err, &name, type_span, span),
-		}
-	}
-
-	Some(())
-}
-
 #[derive(Clone, Copy)]
 enum RichOwner {
 	Item(ItemId),
@@ -123,6 +84,56 @@ fn rich_notation(file: &mut DeclFileBuilder, owner: RichOwner) -> &mut RichNotat
 	}
 }
 
+#[cfg(feature = "rich-bitfield")]
+fn report_bitfield_field_error(
+	cur: &mut Cursor, err: AssignError, name: &Ident, typespec_span: Span,
+	bitfield_span: Span,
+) {
+	match err {
+		AssignError::DuplicateName => {
+			cur.error(format!("multiple fields with the same name \"{name}\""), name.span)
+		}
+		AssignError::FullCapacity => {
+			cur.error("all bitfield size has been used".into(), bitfield_span)
+		}
+		AssignError::InvalidType | AssignError::UnresolvedType => {
+			let ty = cur.src.source_of(typespec_span);
+			cur.error(format!("type \"{ty}\" is not a bitfield"), typespec_span)
+		}
+		_ => unreachable!(),
+	}
+}
+
+#[cfg(feature = "rich-bitfield")]
+fn parse_bitfield_field(
+	cur: &mut Cursor, bitfield: &mut BitField, skip: bool, span: Span,
+	file: &mut DeclFileBuilder, scope: &mut Scope,
+) -> Option<()> {
+	let Some(name) = cur.ident() else { return None };
+	_ = cur.eat(Colon);
+	let start = cur.peek().map_or(Span::EMPTY, |t| t.span);
+
+	let type_ = if let Some((val, _)) = cur.try_int::<NonZeroU16>("bitfield field size") {
+		BitFieldType::Atomic(val)
+	} else {
+		let ty = base::parse_typespec(cur, scope, false, &mut |cur, _| {
+			Continue(directiveless_meta(cur))
+		});
+		BitFieldType::Typed(ty.ok()?)
+	};
+	let type_span = start.join(cur.prev().span);
+
+	if !skip {
+		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, scope.prov)) {
+			Ok(_) => {}
+			Err(err) => report_bitfield_field_error(cur, err, &name, type_span, span),
+		}
+	}
+
+	Some(())
+}
+
+#[cfg(feature = "rich-bitfield")]
 fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -> String {
 	let word = match owner {
 		RichOwner::Item(id) => {
@@ -147,6 +158,7 @@ fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -
 	format!("\"{word}\" can not fit {size} bitfield")
 }
 
+#[cfg(feature = "rich-bitfield")]
 fn resolve_bitfield(
 	cur: &mut Cursor, body_off: NonZeroUsize, file: &mut DeclFileBuilder,
 	scope: &mut Scope, span: Span, owner: RichOwner,
@@ -175,7 +187,7 @@ fn resolve_bitfield(
 	match rich_notation.add_bitfield(bitfield, !has_size) {
 		Ok(_) => {}
 		Err((_, NotationError::Disallowed)) => {
-			Directive::Bitfield.invalid_place(cur, span)
+			Directive::Bitfield.invalid_place(cur, span, false)
 		}
 		Err((_, NotationError::Invalid)) => {
 			cur.error(invalid_bitfield_error(file, owner, size), span)
@@ -184,6 +196,7 @@ fn resolve_bitfield(
 	}
 }
 
+#[cfg(feature = "rich-unitfield")]
 fn resolve_unit_names<'a>(
 	names: &'a Value, unitfield: &UnitField, cur: &mut Cursor, span: Span,
 ) -> Vec<&'a str> {
@@ -204,19 +217,22 @@ fn resolve_unit_names<'a>(
 	names
 }
 
+#[cfg(feature = "rich-unitfield")]
 fn resolve_unitfield(
 	cur: &mut Cursor, body: NonZeroUsize, file: &mut DeclFileBuilder, scope: &mut Scope,
 	span: Span, owner: RichOwner,
 ) {
 	let Ok(unitfield) = rich_notation(file, owner).add_unitfield() else {
-		Directive::Unitfield.invalid_place(cur, span);
+		Directive::Unitfield.invalid_place(cur, span, false);
 		return;
 	};
 
 	cur.off = body.into();
 	let typeid =
 		TypeId::map(TypeId::list(TypeId::STR), unit_def_typeid(unitfield.unit_type()));
-	let units = cur.delim(Block::Paren, |cur| parse_value(cur, &typeid, scope)).unwrap();
+	let units = cur
+		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, Some(scope))))
+		.unwrap();
 	let Some(units) = units.into_map() else { return };
 	for (names, mut def) in units.into_iter() {
 		let names = resolve_unit_names(&names, &unitfield, cur, span);
@@ -228,6 +244,7 @@ fn resolve_unitfield(
 		_ = unitfield.add(unit);
 	}
 }
+
 fn resolve_rich(
 	cur: &mut Cursor, dirs: &PostRichDirectives, owner: RichOwner,
 	file: &mut DeclFileBuilder, scope: &mut Scope,
@@ -259,7 +276,7 @@ fn resolve_fields_defaults(
 	for FieldDefault { id, offset, value } in defaults {
 		cur.rewind(*offset);
 		let typeid = fields.field_by_id(*id).unwrap().typeid();
-		*value = parse_value(cur, typeid, scope).unwrap_or_default();
+		*value = parse_value(cur, typeid, Some(scope));
 		if !cur.test(Comma) && !cur.test(BraceClose) {
 			cur.expected(Comma.expected())
 		}
@@ -277,7 +294,7 @@ pub fn resolve_defaults(
 		let typeid = TypeId::with_params_unchecked(file.ns(), *item_id, params);
 		cur.off = *body;
 		*value = cur
-			.delim(Block::Paren, |cur| parse_value(cur, &typeid, scope))
+			.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, Some(scope))))
 			.unwrap_or_default();
 	}
 	if !fields_defaults.is_empty() {

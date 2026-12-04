@@ -8,7 +8,6 @@ const getSVG = (w, h) => [
 	'svg',
 	{
 		xmlns: 'http://www.w3.org/2000/svg',
-		// TODO link ns?
 		width: w,
 		height: h,
 		viewBox: [0, 0, w, h].join(' '),
@@ -36,7 +35,6 @@ const tt = (x, y, obj) =>
 	);
 
 const colors = {
-	// TODO compare with WaveDrom
 	2: '#ff0000', // 'hsl(0,100%,50%)'
 	3: '#aaff00', // 'hsl(80,100%,50%)'
 	4: '#00ffd5', // 'hsl(170,100%,50%)'

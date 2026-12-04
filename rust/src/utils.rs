@@ -1,3 +1,5 @@
+use core::num::NonZeroU16;
+
 use alloc_crate::vec::Vec;
 use thin_vec::ThinVec;
 
@@ -26,7 +28,7 @@ impl BoolExt for bool {
 #[cfg(all(feature = "hardened", feature = "std"))]
 pub type Hasher = alloc_crate::hash::RandomState;
 
-#[cfg(not(feature = "hardened"))]
+#[cfg(not(all(feature = "hardened", feature = "std")))]
 pub type Hasher = foldhash::fast::RandomState;
 
 pub type HashMap<K, V> = hashbrown::HashMap<K, V, Hasher>;
@@ -68,3 +70,9 @@ macro_rules! impl_from_str_radix {
 	};
 }
 impl_from_str_radix![u8, u16, u32, u64, i8, i16, i32, i64];
+impl IntFromStr for NonZeroU16 {
+	fn from_str(src: &str, radix: u32, is_neg: bool) -> Option<Self> {
+		Self::from_str_radix(src, radix).ok().filter(|_| !is_neg)
+	}
+	const BOUNDS: (Self, Self) = (Self::MIN, Self::MAX);
+}

@@ -18,26 +18,24 @@ pub struct Variant {
 
 impl Variant {
 	pub fn new(
-		name: &str, body: Option<Body>,
-	) -> Result<Self, (Option<Body>, AssignError)> {
-		Self::new_compact(CompactString::from(name), body)
-	}
-	pub(crate) fn new_compact(
-		name: CompactString, mut body: Option<Body>,
+		name: &str, mut body: Option<Body>,
 	) -> Result<Self, (Option<Body>, AssignError)> {
 		if let Some(Body::Fields(fields)) = &mut body
 			&& fields.finalize().is_err()
 		{
 			return Err((body, AssignError::UnassignedId));
 		}
+		Ok(Self::new_compact(CompactString::from(name), body))
+	}
+	pub(crate) fn new_compact(name: CompactString, body: Option<Body>) -> Self {
 		let caps = caps_of(body.as_ref().map_or(RichTarget::Other, RichTarget::Body));
-		Ok(Self {
+		Self {
 			name,
 			tag: VariantTag::UNASSIGNED,
 			body,
 			rich_notation: RichNotation::new(caps),
 			metadata: Metadata::new(),
-		})
+		}
 	}
 	pub fn name(&self) -> &str {
 		&self.name
@@ -110,6 +108,7 @@ impl TagType {
 #[derive(Debug, Clone)]
 pub struct Union {
 	tag_type: TagType,
+	largest_variant: u32,
 	pub(crate) variants: ItemStore<Variant, { u32::MAX }, true>,
 }
 impl Default for Union {
@@ -119,7 +118,7 @@ impl Default for Union {
 }
 impl Union {
 	pub fn new(tag_type: TagType) -> Self {
-		Self { tag_type, variants: ItemStore::new() }
+		Self { tag_type, largest_variant: 0, variants: ItemStore::new() }
 	}
 	pub fn add_variant(
 		&mut self, variant: Variant,
@@ -129,6 +128,7 @@ impl Union {
 		}
 		self.variants.add(variant.name.clone(), variant).map(|(var, id)| {
 			var.tag = VariantTag(id);
+			self.largest_variant = self.largest_variant.max(id);
 			var.tag
 		})
 	}
@@ -140,6 +140,7 @@ impl Union {
 		}
 		self.variants.add_at(variant.name.clone(), variant, tag as _).map(|(var, id)| {
 			var.tag = VariantTag(id);
+			self.largest_variant = self.largest_variant.max(id);
 			var.tag
 		})
 	}
@@ -154,7 +155,7 @@ impl Union {
 		.map_err(|(var, err)| (var.body, err))
 	}
 	pub fn tag_type(&self) -> TagType {
-		match (self.tag_type, self.variants.id_counter) {
+		match (self.tag_type, self.largest_variant) {
 			(TagType::Auto, 0..=255) => TagType::U8,
 			(TagType::Auto, 256..=65535) => TagType::U16,
 			(TagType::Auto, _) => TagType::U32,

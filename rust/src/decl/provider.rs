@@ -5,7 +5,7 @@ use core::{
 	pin::Pin,
 };
 
-use alloc_crate::{boxed::Box, prelude::v1::println, string::ToString, vec::Vec};
+use alloc_crate::{boxed::Box, string::ToString, vec::Vec};
 use compact_str::CompactString;
 use hashbrown::hash_map::Entry;
 
@@ -27,7 +27,7 @@ pub enum ImportError {
 #[cfg(feature = "parse")]
 impl From<crate::parse::ParseError> for ImportError {
 	fn from(value: crate::parse::ParseError) -> Self {
-		use alloc_crate::prelude::v1::vec;
+		use alloc_crate::vec;
 		Self::Parse(vec![value])
 	}
 }

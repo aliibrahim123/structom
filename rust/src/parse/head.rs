@@ -261,7 +261,7 @@ fn parse_head<'src>(
 					return Err(());
 				}
 			}
-			_ => directive.invalid_place(cur, span),
+			_ => directive.invalid_place(cur, span, true),
 		}
 	}
 	Ok((metadata, imports))

@@ -31,7 +31,7 @@ impl Field {
 	}
 	pub(crate) fn new_compact(name: CompactString, typeid: TypeId) -> Self {
 		Self {
-			id: FieldId::UNASSIGNED,
+			id: FieldId(0),
 			name,
 			typeid,
 			type_: FieldType::Required,

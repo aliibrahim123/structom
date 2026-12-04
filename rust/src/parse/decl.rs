@@ -53,16 +53,20 @@ enum ItemKind {
 	Union,
 }
 
-fn parse_generic_params<'src>(cur: &mut Cursor<'src, '_>) -> Vec<&'src str> {
+fn parse_generic_params<'src>(
+	cur: &mut Cursor<'src, '_>, report_error: bool,
+) -> Vec<&'src str> {
 	let mut generic_params = Vec::new();
 	cur.try_delim_list::<(), ()>(Block::Angle, |cur, skip| {
-		cur.ident().map(|param| {
-			if !skip && generic_params.contains(&param.val) {
+		let Some(param) = cur.ident() else { return None };
+		if !skip && generic_params.contains(&param.val) {
+			if report_error {
 				cur.error(format!("duplicate generic parameter \"{param}\""), param.span);
-			} else if !skip {
-				generic_params.push(param.val);
 			}
-		})
+		} else if !skip {
+			generic_params.push(param.val);
+		}
+		Some(())
 	});
 	generic_params
 }
@@ -83,14 +87,20 @@ fn skip_item_body(cur: &mut Cursor, kind: ItemKind) {
 		cur.skip_block(Block::Brace);
 	}
 }
-
 fn discover_item(
-	cur: &mut Cursor, locations: &mut Vec<ItemLoc>, ctx: &mut Context,
+	cur: &mut Cursor, locations: &mut Vec<ItemLoc>, all_file: bool, ctx: &mut Context,
 ) -> ControlFlow<()> {
 	let start = cur.off;
 	let tag = tag_only_meta(cur);
 
 	let skip = cur.try_symbol(UnitComment);
+
+	if cur.is_end() {
+		if all_file && cur.off != start {
+			cur.expected("an item definition");
+		}
+		return Break(());
+	}
 
 	let kind = if let Continue(kind) = parse_item_kw(cur) {
 		kind
@@ -100,7 +110,7 @@ fn discover_item(
 	};
 
 	let name = cur.ident().unwrap_or_default();
-	let generic_params = parse_generic_params(cur);
+	let generic_params = parse_generic_params(cur, true);
 
 	skip_item_body(cur, kind);
 	if skip {
@@ -264,7 +274,7 @@ fn parse_root_level_item<'src>(
 	let Continue(item) = parse_item(cur, ctx, |cur, _, ctx| {
 		cur.skip();
 		let name = cur.try_ident().unwrap_or_default();
-		ctx.scope.generics = parse_generic_params(cur);
+		ctx.scope.generics = parse_generic_params(cur, false);
 		Continue((kind, name, id))
 	}) else {
 		unreachable!()
@@ -274,7 +284,8 @@ fn parse_root_level_item<'src>(
 }
 
 pub fn parse_decl<'src>(
-	cur: &mut Cursor<'src, '_>, file: &mut DeclFileBuilder, scope: &mut Scope<'src, '_>,
+	cur: &mut Cursor<'src, '_>, all_file: bool, file: &mut DeclFileBuilder,
+	scope: &mut Scope<'src, '_>,
 ) {
 	let mut locations = Vec::new();
 	let mut post_process = Vec::new();
@@ -285,7 +296,13 @@ pub fn parse_decl<'src>(
 		cur_inner_def_id: &mut u16::MAX,
 	};
 
-	while discover_item(cur, &mut locations, &mut ctx).is_continue() {}
+	loop {
+		match discover_item(cur, &mut locations, all_file, &mut ctx) {
+			Continue(_) => {}
+			Break(()) if all_file && !cur.is_end() => cur.skip(),
+			Break(()) => break,
+		}
+	}
 
 	for loc in locations {
 		parse_root_level_item(cur, loc, &mut ctx);

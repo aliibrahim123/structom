@@ -60,6 +60,6 @@ pub fn parse_decl_file(
 	let file = DeclFileBuilder::new(path);
 	parse_logic(src, path, options, prov, file, |file, metadata, cur, scope| {
 		*file.metadata_mut() = metadata;
-		parse_decl(cur, file, scope);
+		parse_decl(cur, true, file, scope);
 	})
 }

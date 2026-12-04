@@ -122,25 +122,11 @@ impl<'src> Cursor<'src, '_> {
 			Cow::Owned(val) => StrCursor::new_resolved(src, val, str.span, errors),
 		}
 	}
-	pub fn try_int<T: IntFromStr + Display>(&mut self) -> Option<(T, Span)> {
-		self.try_eat(Int)
-			.and_then(|token| parse_int(token, self.src.source_of(token.span)))
+	pub fn try_int<T: IntFromStr + Display>(&mut self, kind: &str) -> Option<(T, Span)> {
+		self.try_eat(Int).and_then(|token| parse_int(token, kind, self))
 	}
 	pub fn int<T: IntFromStr + Display>(&mut self, kind: &str) -> Option<(T, Span)> {
-		self.eat(Int).ok().and_then(|token| {
-			match parse_int(token, self.src.source_of(token.span)) {
-				Some(res) => Some(res),
-				None => {
-					let raw = self.src.source_of(token.span);
-					let (min, max) = T::BOUNDS;
-					let msg = format!(
-						"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"
-					);
-					self.error(msg, token.span);
-					None
-				}
-			}
-		})
+		self.eat(Int).ok().and_then(|token| parse_int(token, kind, self))
 	}
 	pub fn comma_unless_end(&mut self) {
 		if !self.try_symbol(Comma) && !self.peek().is_some_and(|t| t.is_block_closer()) {
@@ -302,7 +288,9 @@ impl<'slice> Matcher<Tokens<'slice>> for TokenTag {
 	}
 }
 
-fn parse_int<T: IntFromStr + Display>(token: Token, raw: &str) -> Option<(T, Span)> {
+fn parse_int<T: IntFromStr + Display>(
+	token: Token, kind: &str, cur: &mut Cursor,
+) -> Option<(T, Span)> {
 	let Token { kind: TokenKind::Int { base, has_dash, sign }, span } = token else {
 		unreachable!()
 	};
@@ -314,9 +302,20 @@ fn parse_int<T: IntFromStr + Display>(token: Token, raw: &str) -> Option<(T, Spa
 
 	let dg_start =
 		if sign != Sign::None { 1 } else { 0 } + if base != IntBase::Dec { 2 } else { 0 };
-	let digits = &raw[dg_start..];
+	let digits = &cur.src.source_of(span)[dg_start..];
 	let digits = if has_dash { &digits.replace('_', "") } else { digits };
-	T::from_str(digits, radix, sign == Sign::Neg).map(|nb| (nb, span))
+	match T::from_str(digits, radix, sign == Sign::Neg) {
+		Some(nb) => Some((nb, span)),
+		None => {
+			let raw = cur.src.source_of(token.span);
+			let (min, max) = T::BOUNDS;
+			let msg = format!(
+				"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"
+			);
+			cur.error(msg, token.span);
+			None
+		}
+	}
 }
 
 fn resolve_str_normal<'src>(

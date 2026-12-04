@@ -1,4 +1,3 @@
-#[cfg(feature = "rich-bitfield")]
 use core::ops::BitOrAssign;
 use core::{fmt::Display, num::NonZeroUsize};
 
@@ -42,7 +41,7 @@ pub struct Directives<'src, T: IntFromStr> {
 	pub default: Option<(Span, NonZeroUsize)>,
 	pub post_rich: PostRichDirectives,
 }
-pub fn tag_only_meta<T: IntFromStr + Display>(cur: &mut Cursor) -> Option<(T, Span)> {
+pub fn tag_only_meta(cur: &mut Cursor) -> Option<(u16, Span)> {
 	let mut tag = None;
 	loop {
 		skip_metadata(cur);
@@ -53,7 +52,7 @@ pub fn tag_only_meta<T: IntFromStr + Display>(cur: &mut Cursor) -> Option<(T, Sp
 			return tag;
 		}
 		if cur.test(Int) {
-			tag = cur.try_int().filter(|_| !skip).or(tag)
+			tag = cur.try_int("item id").filter(|_| !skip).or(tag)
 		} else {
 			cur.try_ident();
 			cur.skip_block(Block::Paren);
@@ -87,7 +86,7 @@ pub fn get_metadata_tag<T: IntFromStr + Display>(
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
 			tag = cur.int(kind).or(tag);
 		} else {
-			dir.invalid_place(cur, span);
+			dir.invalid_place(cur, span, true);
 		}
 	}
 	(metadata, tag)
@@ -120,6 +119,7 @@ pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
 ) -> (Directives<'src, T>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
+	let mut rich_marker = false;
 	let mut meta_ctx = MetaContext::Normal;
 	while let Some((directive, span)) = meta_loop(cur, meta_ctx, &mut metadata) {
 		use Directive::*;
@@ -140,12 +140,13 @@ pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
 					.or(dirs.tree);
 			}
 			Rich => {
-				check_multiple_directive(cur, dirs.rich, "`rich`", span);
+				check_multiple_directive(cur, rich_marker, "`rich`", span);
 				dirs.rich = true;
+				rich_marker = true;
 				meta_ctx = MetaContext::RichItem;
 			}
 			Bitfield | Unitfield => post_rich_directive(cur, &mut dirs, directive, span),
-			_ => directive.invalid_place(cur, span),
+			_ => directive.invalid_place(cur, span, true),
 		}
 	}
 	(dirs, metadata)
@@ -155,6 +156,6 @@ pub fn report_directives(cur: &mut Cursor) {
 		skip_metadata(cur);
 		try_directive(cur, MetaContext::Normal)
 	} {
-		directive.invalid_place(cur, span);
+		directive.invalid_place(cur, span, true);
 	}
 }

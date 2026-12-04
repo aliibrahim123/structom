@@ -48,7 +48,6 @@ macro_rules! declare_builtin_itemids {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(pub(crate) u16);
 impl ItemId {
-	pub(crate) const UNASSIGNED: ItemId = ItemId(0xffff);
 	declare_builtin_itemids![
 		NONE, ANY, BOOL, FAR, U8, U16, U32, U64, I8, I16, I32, I64, F32, F64, F16, STR,
 		MAP, LIST, ARR, INST, DUR, BINT, DEC, UUID, COLOR
@@ -64,7 +63,6 @@ impl ItemId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FieldId(pub(crate) u16);
 impl FieldId {
-	pub(crate) const UNASSIGNED: FieldId = FieldId(0xffff);
 	pub fn new_unchecked(value: u16) -> Self {
 		Self(value)
 	}

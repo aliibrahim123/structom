@@ -3,7 +3,9 @@ use alloc_crate::{format, vec::Vec};
 use crate::{
 	decl::{
 		AssignError,
-		items::{Body, Field, Fields, Item, TagType, Union, Variant},
+		items::{
+			Body, Field, Fields, Item, ItemKind as ItemKind2, TagType, Union, Variant,
+		},
 	},
 	parse::{
 		Span,
@@ -26,10 +28,10 @@ pub fn report_fielded_directives(
 	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 ) {
 	if let Some(span) = fixed {
-		Directive::Fixed.invalid_place(cur, span);
+		Directive::Fixed.invalid_place(cur, span, false);
 	}
 	if let Some((_, span)) = tree {
-		Directive::Tree.invalid_place(cur, span);
+		Directive::Tree.invalid_place(cur, span, false);
 	}
 }
 
@@ -149,13 +151,13 @@ fn parse_variant<'src>(
 		collect_directives(cur, "variant tag");
 
 	if let Some((span, _)) = default {
-		Directive::Default.invalid_place(cur, span);
+		Directive::Default.invalid_place(cur, span, false);
 	}
 
 	let Some(name) = cur.ident() else { return None };
 	let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name)).unzip();
 
-	let mut variant = Variant::new(name.val, body).unwrap();
+	let mut variant = Variant::new_compact(name.val.into(), body);
 	*variant.metadata_mut() = metadata;
 	if rich {
 		variant.rich_notation_mut().mark_rich();
@@ -220,7 +222,8 @@ pub fn parse_item_body<'src>(
 				cur.expected(["`{`", "`(`"]);
 				(Body::Fields(Fields::new(false)), Vec::new())
 			});
-		(Item::struct_(name.val, body).unwrap(), fields_defaults, Vec::new())
+		let item = Item::new_compact(name.val.into(), ItemKind2::Struct(body));
+		(item, fields_defaults, Vec::new())
 	} else {
 		report_fielded_directives(cur, fixed, tree);
 		let (union, variants_procs) = parse_union_body(cur, ctx);

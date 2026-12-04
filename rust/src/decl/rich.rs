@@ -1,4 +1,5 @@
-use core::fmt::Display;
+#[cfg(feature = "rich-bitfield")]
+use core::num::NonZeroU16;
 #[cfg(feature = "rich-unitfield")]
 use core::ops::Index;
 
@@ -7,7 +8,7 @@ use crate::decl::{DeclProv, id::FieldId, resolve_item};
 #[cfg(feature = "rich-unitfield")]
 use crate::{decl::DeclNs, utils::HashMap};
 
-use alloc_crate::vec::Vec;
+use alloc_crate::{string::String, vec::Vec};
 use compact_str::CompactString;
 use thin_vec::ThinVec;
 
@@ -162,11 +163,11 @@ impl RichNotation {
 		self.rich_marker || !self.forms.is_empty()
 	}
 
-	pub fn add_reader(&mut self, name: &str) -> Result<(), NotationError> {
-		if self.forms.iter().any(|f| matches!(f, Form::Reader(ot) if name == ot.0)) {
+	pub fn add_reader(&mut self, name: &str, fun: ReaderFn) -> Result<(), NotationError> {
+		if self.forms.iter().any(|f| matches!(f, Form::Reader(ot) if name == ot.name)) {
 			return Err(NotationError::Duplicate);
 		}
-		self.forms.push(Form::Reader(Reader::from(name)));
+		self.forms.push(Form::Reader(Reader { name: name.into(), fun }));
 		Ok(())
 	}
 	#[cfg(feature = "rich-bitfield")]
@@ -207,8 +208,11 @@ impl RichNotation {
 		Ok(unitfield)
 	}
 
-	pub fn has_reader(&self, name: &str) -> bool {
-		self.forms.iter().any(|form| matches!(form, Form::Reader(r) if r.0 == name))
+	pub fn get_reader(&self, name: &str) -> Option<&Reader> {
+		self.forms.iter().find_map(|form| match form {
+			Form::Reader(reader) if reader.name == name => Some(reader),
+			_ => None,
+		})
 	}
 	#[cfg(feature = "rich-bitfield")]
 	pub fn get_bitfield(&self) -> Option<&BitField> {
@@ -250,7 +254,7 @@ fn set_bitfield_caps(target: RichTarget, caps: &mut RichCapabilities) {
 				ItemId::U32 => (BitFieldAllow::Yes, 32),
 				ItemId::U64 => (BitFieldAllow::Yes, 64),
 				ItemId::ARR if typeid.params()[0] == TypeId::U8 => {
-					(BitFieldAllow::Yes, typeid.params()[1].item().value())
+					(BitFieldAllow::Yes, typeid.params()[1].item().value() * 8)
 				}
 				_ => (BitFieldAllow::No, 0),
 			}
@@ -299,33 +303,29 @@ pub enum Form {
 	UnitField(UnitField),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Reader(CompactString);
+pub type ReaderFn = fn(Value) -> Result<Value, String>;
+
+#[derive(Debug, Clone)]
+pub struct Reader {
+	name: CompactString,
+	fun: ReaderFn,
+}
 impl Reader {
-	pub fn as_str(&self) -> &str {
-		self.0.as_str()
+	pub fn name(&self) -> &str {
+		&self.name
 	}
-}
-impl From<CompactString> for Reader {
-	fn from(s: CompactString) -> Self {
-		Self(s)
+	pub fn fun(&self) -> ReaderFn {
+		self.fun
 	}
-}
-impl From<&str> for Reader {
-	fn from(s: &str) -> Self {
-		Self(CompactString::from(s))
-	}
-}
-impl Display for Reader {
-	fn fmt(&self, f: &mut alloc_crate::fmt::Formatter<'_>) -> alloc_crate::fmt::Result {
-		write!(f, "{}", self.0)
+	pub fn call(&self, value: Value) -> Result<Value, String> {
+		(self.fun)(value)
 	}
 }
 
 #[cfg(feature = "rich-bitfield")]
 #[derive(Debug, Clone)]
 pub enum BitFieldType {
-	Atomic(u16),
+	Atomic(NonZeroU16),
 	Typed(TypeId),
 }
 
@@ -379,7 +379,7 @@ impl BitField {
 		}
 
 		let size = match &type_ {
-			BitFieldType::Atomic(size) => *size,
+			BitFieldType::Atomic(size) => (*size).into(),
 			BitFieldType::Typed(typeid) if *typeid == TypeId::BOOL => 1,
 			BitFieldType::Typed(typeid) => {
 				let item = resolve_item(typeid, prov)
@@ -489,16 +489,22 @@ impl<'a> IntoIterator for UnitNames<'a> {
 }
 
 #[cfg(feature = "rich-unitfield")]
-fn check_unit_value(value: &Value, target: ItemId) -> Result<(), AssignError> {
-	match (target, value) {
-		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64, Value::Uint(_)) => Ok(()),
-		(
-			ItemId::I8 | ItemId::I16 | ItemId::I32 | ItemId::I64,
-			Value::Uint(_) | Value::Int(_),
-		) => Ok(()),
-		(ItemId::F16 | ItemId::F32 | ItemId::F64, Value::Float(_)) => Ok(()),
-		(ItemId::BINT, Value::Bint(_)) => Ok(()),
-		(ItemId::DEC, Value::Dec(_)) => Ok(()),
+fn check_unit_value(value: &Value, unit_type: ItemId) -> Result<(), AssignError> {
+	match unit_type {
+		ItemId::U8 if value.as_u8().is_some() => Ok(()),
+		ItemId::U16 if value.as_u16().is_some() => Ok(()),
+		ItemId::U32 if value.as_u32().is_some() => Ok(()),
+		ItemId::U64 if value.as_u64().is_some() => Ok(()),
+		ItemId::I8 if value.as_i8().is_some() => Ok(()),
+		ItemId::I16 if value.as_i16().is_some() => Ok(()),
+		ItemId::I32 if value.as_i32().is_some() => Ok(()),
+		ItemId::I64 if value.as_i64().is_some() => Ok(()),
+		#[cfg(feature = "f16")]
+		ItemId::F16 if value.is_f16() => Ok(()),
+		ItemId::F32 if value.is_f32() => Ok(()),
+		ItemId::F64 if value.is_f64() => Ok(()),
+		ItemId::BINT if value.is_bint() => Ok(()),
+		ItemId::DEC if value.is_dec() => Ok(()),
 		_ => Err(AssignError::InvalidType),
 	}
 }

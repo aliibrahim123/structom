@@ -113,7 +113,7 @@ impl Item {
 		});
 		Self {
 			name,
-			id: ItemId::UNASSIGNED,
+			id: ItemId(0),
 			kind,
 			default_value: None,
 			rich_notation: RichNotation::new(caps),

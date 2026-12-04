@@ -16,6 +16,7 @@ use crate::{
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
+		value::parse_value,
 	},
 };
 
@@ -45,7 +46,7 @@ impl Directive {
 			_ => None,
 		}
 	}
-	pub fn invalid_place(self, cur: &mut Cursor, span: Span) {
+	pub fn invalid_place(self, cur: &mut Cursor, span: Span, skip: bool) {
 		let msg = match self {
 			Directive::Import => {
 				"the \"import\" directive can only be applied at the root level"
@@ -75,7 +76,8 @@ impl Directive {
 		};
 
 		cur.error(msg.to_string(), span);
-		if self == Directive::Tag {
+		if !skip {
+		} else if self == Directive::Tag {
 			cur.try_eat(Int);
 		} else {
 			cur.skip_block(Block::Paren);
@@ -123,8 +125,11 @@ fn try_metadata(cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata) {
 			cur.skip_block(Block::Paren);
 			continue;
 		}
-		let items: ThinVec<_> =
-			cur.try_delim_list(Block::Paren, |cur, _| todo!()).unwrap_or_default();
+		let items: ThinVec<_> = cur
+			.try_delim_list(Block::Paren, |cur, _| {
+				Some(parse_value(cur, &TypeId::ANY, None))
+			})
+			.unwrap_or_default();
 		_ = metadata.add(ident.val, items);
 	}
 }
@@ -183,7 +188,7 @@ pub fn directiveless_meta(cur: &mut Cursor) -> Metadata {
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) = meta_loop(cur, MetaContext::Normal, &mut metadata)
 	{
-		directive.invalid_place(cur, span);
+		directive.invalid_place(cur, span, true);
 	}
 	metadata
 }

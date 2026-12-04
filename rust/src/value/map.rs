@@ -10,7 +10,7 @@ use crate::{utils::Hasher, value::Value};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Map(Box<MapRep>);
 #[cfg(not(feature = "indexmap"))]
-type MapRep = HashMap<Value, Value>;
+type MapRep = hashbrown::HashMap<Value, Value, Hasher>;
 #[cfg(feature = "indexmap")]
 type MapRep = indexmap::IndexMap<Value, Value, Hasher>;
 impl Map {
@@ -74,11 +74,6 @@ impl Index<&Value> for Map {
 	type Output = Value;
 	fn index(&self, index: &Value) -> &Self::Output {
 		self.0.index(index)
-	}
-}
-impl IndexMut<&Value> for Map {
-	fn index_mut(&mut self, index: &Value) -> &mut Self::Output {
-		self.0.index_mut(index)
 	}
 }
 impl Hash for Map {

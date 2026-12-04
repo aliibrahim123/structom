@@ -1,4 +1,4 @@
-use alloc_crate::{prelude::v1::vec, vec::Vec};
+use alloc_crate::{vec, vec::Vec};
 
 use crate::value::macro_dump::{from_impl, try_from_impl};
 
