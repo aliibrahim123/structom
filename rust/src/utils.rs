@@ -30,7 +30,6 @@ pub type Hasher = alloc_crate::hash::RandomState;
 pub type Hasher = foldhash::fast::RandomState;
 
 pub type HashMap<K, V> = hashbrown::HashMap<K, V, Hasher>;
-pub type HashSet<V> = hashbrown::HashSet<V, Hasher>;
 
 pub trait VecLike<T> {
 	fn push(&mut self, val: T);

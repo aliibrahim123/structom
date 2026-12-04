@@ -7,7 +7,7 @@ use hashbrown::hash_map::Entry;
 use crate::{
 	decl::{
 		DeclFile, DeclFileBox, DeclNs, DeclProv,
-		items::{DeclFileBuilder, Item, ItemId, TypeId},
+		items::{Item, ItemId, TypeId},
 		provider::{ImportError, ImportResult},
 		rich::Metadata,
 	},
@@ -175,7 +175,7 @@ impl LocalFile {
 		match self {
 			LocalFile::None => None,
 			LocalFile::Box(file) => Some(file),
-			LocalFile::Build(file) => Some(todo!()),
+			LocalFile::Build(_) => todo!(),
 		}
 	}
 }

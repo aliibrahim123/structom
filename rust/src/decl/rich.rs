@@ -490,7 +490,17 @@ impl<'a> IntoIterator for UnitNames<'a> {
 
 #[cfg(feature = "rich-unitfield")]
 fn check_unit_value(value: &Value, target: ItemId) -> Result<(), AssignError> {
-	Ok(())
+	match (target, value) {
+		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64, Value::Uint(_)) => Ok(()),
+		(
+			ItemId::I8 | ItemId::I16 | ItemId::I32 | ItemId::I64,
+			Value::Uint(_) | Value::Int(_),
+		) => Ok(()),
+		(ItemId::F16 | ItemId::F32 | ItemId::F64, Value::Float(_)) => Ok(()),
+		(ItemId::BINT, Value::Bint(_)) => Ok(()),
+		(ItemId::DEC, Value::Dec(_)) => Ok(()),
+		_ => Err(AssignError::InvalidType),
+	}
 }
 
 #[cfg(feature = "rich-unitfield")]
