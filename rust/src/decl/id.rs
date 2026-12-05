@@ -191,14 +191,16 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 		if check_ident(&name).is_err() {
 			return Err((item, AssignError::InvalidName));
 		}
-		let Entry::Vacant(name_entry) = self.name_index.entry(name) else {
-			return Err((item, AssignError::DuplicateName));
-		};
+		if name != "_" {
+			let Entry::Vacant(name_entry) = self.name_index.entry(name) else {
+				return Err((item, AssignError::DuplicateName));
+			};
+			if name_entry.key() != "_" {
+				name_entry.insert(self.items.len() as u32);
+			}
+		}
 		if COUNT_AFTER && id > self.id_counter {
 			self.id_counter = id
-		}
-		if name_entry.key() != "_" {
-			name_entry.insert(self.items.len() as u32);
 		}
 		self.add_index(id, self.items.len() as u32);
 		Ok((self.items.push_mut(item), id))

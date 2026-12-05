@@ -65,9 +65,11 @@ let list<item> = item (',' item)* ','?;
 
 Comments are ignored and follow the C style: line comments (`//`) and block comments (`/* ... */`). Block comments can nest.
 
-In addition, unit comments (`/-`) comment out the entire item that follows them. The item can be an item definition (struct or union), a metadata, directive, a type, or a value.
+In addition, unit comments (`/-`) comment out the entire item that follows them. The item can be an item definition (struct or union), a metadata, directive, or a value.
 
-Unit comments can also comment out array items, map items, fields, and generic parameters, along with the `,` that follows them, if present.
+Unit comments can also comment out array items, map items, fields, variants, and generic parameters, along with the `,` that follows them.
+
+Unit comments silent semantic errors, but it doesnt silent syntactic ones.
 
 #### Example
 
@@ -233,7 +235,7 @@ They also take a second optional parameter which can be:
 
 If the second parameter is not specified, all the imported file's items are brought into the scope unnamespaced.
 
-Additionally, imports can have a third meta map value parameter specifying some metadata about the import, like a semver string of the required version.
+Additionally, imports can have a meta map value parameter specifying some metadata about the import, like a semver string of the required version.
 
 Imports cannot be circular.
 
@@ -1079,6 +1081,8 @@ The `arr` type represents a homogeneous, ordered, fixed-size collection of value
 
 Its default value is an `arr` of the default value of the item type.
 
+An `arr` can contain at most `65535 (2^16 -1)` items, spanning at most `16GB (2^34 -1)` bytes.
+
 ### Object notation
 
 ```gramex
@@ -1494,7 +1498,7 @@ color { r: 255, g: 0, b: 0, a: 255 }
 
 `bitfield` is a [directive](#metadata-and-directives) that defines a bit field rich notation for an item.
 
-It can be attached to [structs](#tagged-struct) and [variants](#unions) that tag `u8`, `u16`, `u32`, `u64`, or `arr<u8>`. It can also be attached to [unions](#unions) whose variants are all unit variants.
+It can be attached to [structs](#tagged-struct) and [variants](#unions) that tag `u8`, `u16`, `u32`, `u64`, or `arr<u8>` of size less than `257`. It can also be attached to [unions](#unions) whose variants are all unit variants.
 
 `bitfield` takes an optional integer `size` parameter for the size of the bit field, which by default is the whole container.
 

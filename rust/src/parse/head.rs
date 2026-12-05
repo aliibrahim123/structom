@@ -37,15 +37,19 @@ fn parse_import<'src>(cur: &mut Cursor<'src, '_>) -> Option<Import<'src>> {
 		let path = cur.str()?;
 		cur.comma_unless_end();
 
+		let second_param_start = cur.off;
 		let (ns, items) = if cur.try_ident_kw("as") {
 			(cur.ident(), None)
 		} else {
 			(None, cur.try_delim_list(Block::Bracket, |cur, _| cur.ident()))
 		};
-		cur.comma_unless_end();
+		if second_param_start != cur.off {
+			cur.comma_unless_end();
+		}
 
-		let metamap = cur.test(BraceOpen).then(|| parse_map(cur, true)).flatten();
-		Some(Import { path, ns, items, meta: metamap })
+		let meta = None;
+		cur.skip_block(Block::Brace);
+		Some(Import { path, ns, items, meta })
 	})
 }
 
@@ -255,6 +259,9 @@ fn parse_head<'src>(
 					);
 					let supported = Profile::supported().with_bin(None);
 					scope.profile |= request;
+					if !supported.supports(request) {
+						cur.error(format!("unsupported profile \"{str}\""), str.span);
+					}
 					Some(unsuported | !supported.supports(request))
 				}) == Some(true)
 				{

@@ -367,13 +367,14 @@ use alloc_crate::{
 #[derive(Debug, Clone)]
 pub struct FsProv {
 	root: PathBuf,
+	parsing: RefCell<Vec<CompactString>>,
 	list: GrowableList,
 }
 #[cfg(feature = "fs-provider")]
 impl FsProv {
 	pub fn new(root: impl AsRef<Path>) -> Result<FsProv, IoError> {
 		let root = canonicalize(root)?;
-		Ok(Self { root, list: GrowableList::new() })
+		Ok(Self { root, list: GrowableList::new(), parsing: RefCell::new(Vec::new()) })
 	}
 	pub fn root(&self) -> &Path {
 		&self.root
@@ -414,15 +415,23 @@ impl DeclProv for FsProv {
 			));
 		}
 
-		let src = match read_to_string(path) {
+		if self.parsing.borrow().iter().any(|path| path == path_str) {
+			return ImportResult::Err(ImportError::Other(
+				"detected circular import".into(),
+			));
+		}
+
+		let src = match read_to_string(&path) {
 			Ok(src) => src,
 			Err(err) => {
 				return ImportResult::Err(ImportError::Other(err.to_string().into()));
 			}
 		};
-		let file = match parse_decl_file(&src, path_str, ParseOptions::default(), self)
-			.into_result()
-		{
+		self.parsing.borrow_mut().push(path_str.into());
+		let res =
+			parse_decl_file(&src, path_str, ParseOptions::default(), self).into_result();
+		self.parsing.borrow_mut().pop();
+		let file = match res {
 			Ok(src) => src.finalize().unwrap(),
 			Err(err) => return ImportResult::Err(ImportError::Parse(err)),
 		};

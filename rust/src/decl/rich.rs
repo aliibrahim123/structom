@@ -254,7 +254,12 @@ fn set_bitfield_caps(target: RichTarget, caps: &mut RichCapabilities) {
 				ItemId::U32 => (BitFieldAllow::Yes, 32),
 				ItemId::U64 => (BitFieldAllow::Yes, 64),
 				ItemId::ARR if typeid.params()[0] == TypeId::U8 => {
-					(BitFieldAllow::Yes, typeid.params()[1].item().value() * 8)
+					let len = typeid.params()[1].item().value();
+					if len <= 256 {
+						(BitFieldAllow::Yes, len * 8)
+					} else {
+						(BitFieldAllow::No, 0)
+					}
 				}
 				_ => (BitFieldAllow::No, 0),
 			}

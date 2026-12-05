@@ -115,10 +115,12 @@ fn try_metadata(cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata) {
 		if ctx != MetaContext::Root && cur.try_symbol(Bang) {
 			cur.try_ident();
 			cur.skip_block(Block::Paren);
-			cur.error(
-				"root level metadata outside root".into(),
-				cur.tokens.0[start].span.join(cur.prev().span),
-			);
+			if !skip {
+				cur.error(
+					"root level metadata outside root".into(),
+					cur.tokens.0[start].span.join(cur.prev().span),
+				);
+			}
 		}
 		let Some(ident) = cur.ident() else { continue };
 		if skip || !cur.options.metadata {
@@ -145,10 +147,12 @@ pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, S
 		if ctx != MetaContext::Root && cur.try_symbol(Bang) {
 			_ = cur.try_ident().is_some() || cur.try_symbol(Int);
 			cur.skip_block(Block::Paren);
-			cur.error(
-				"root level directive outside root".into(),
-				cur.tokens.0[start].span.join(cur.prev().span),
-			);
+			if !skip {
+				cur.error(
+					"root level directive outside root".into(),
+					cur.tokens.0[start].span.join(cur.prev().span),
+				);
+			}
 			continue;
 		}
 		if cur.test(Int) {
@@ -160,7 +164,7 @@ pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, S
 		}
 		let Some(ident) = cur.ident() else { continue };
 		let dir = Directive::from_str(ident.val);
-		if dir.is_none() && ctx != MetaContext::RichItem {
+		if dir.is_none() && ctx != MetaContext::RichItem && !skip {
 			cur.error(format!("invalid directive \"{ident}\""), span.join(ident.span));
 		}
 		match dir {
@@ -191,6 +195,22 @@ pub fn directiveless_meta(cur: &mut Cursor) -> Metadata {
 		directive.invalid_place(cur, span, true);
 	}
 	metadata
+}
+
+pub fn skip_meta(cur: &mut Cursor) {
+	loop {
+		skip_metadata(cur);
+		let start = cur.off;
+		cur.try_symbol(UnitComment);
+		if !cur.try_symbol(Hash) {
+			cur.rewind(start);
+			return;
+		};
+		if !cur.try_symbol(Int) {
+			cur.try_ident();
+			cur.skip_block(Block::Paren);
+		}
+	}
 }
 
 macro_rules! head_type {
@@ -263,19 +283,34 @@ fn resolve_prim_dot_sec(
 		return Break(TypeId::ANY);
 	}
 }
+pub fn skip_typeid(cur: &mut Cursor) -> bool {
+	skip_metadata(cur);
+	let mut skiped = cur.try_symbol(KwNone);
+	if !skiped && cur.try_ident().is_some() {
+		skiped = true;
+		_ = cur.try_symbol(Dot) && cur.try_ident().is_some()
+	}
+	cur.skip_block(Block::Angle);
+	skiped
+}
 fn parse_typepec_generic<'csrc, 'psrc>(
-	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, start: Span,
+	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, start: usize,
 	head: head_type!('csrc, 'psrc),
 ) -> ThinVec<TypeId> {
 	let mut list: ThinVec<_> = cur
-		.try_delim_list(Block::Angle, |cur, _| {
-			parse_typespec(cur, scope, false, head).ok()
+		.try_delim_list(Block::Angle, |cur, skip| {
+			if skip {
+				skip_typeid(cur);
+				Some(TypeId::ANY)
+			} else {
+				parse_typespec(cur, scope, false, head).ok()
+			}
 		})
 		.unwrap_or_default();
 	if list.len() != params as usize {
 		cur.error(
 			format!("expected {params} generic parameters, got {}", list.len()),
-			start.join(cur.prev().span),
+			cur.tokens.0[start].span.join(cur.prev().span),
 		);
 		list.resize(params as usize, TypeId::ANY);
 	}
@@ -285,36 +320,32 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 pub fn try_parse_typespec<'csrc, 'psrc>(
 	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
-) -> Result<TypeId, Metadata> {
+) -> Result<TypeId, ()> {
 	let metadata = match head(cur, scope) {
 		Break(typeid) => return Ok(typeid),
 		Continue(metadata) => metadata,
 	};
 
-	if cur.try_symbol(KwNone) {
-		let mut typeid = TypeId::NONE;
-		typeid.metadata = metadata;
-		cur.skip_block(Block::Angle);
-		return Ok(typeid);
-	}
-
-	let Some(primary) = cur.try_ident() else {
-		return Err(metadata);
-	};
-
-	let (mut typeid, params) = match match cur.try_symbol(Dot) {
-		false => resolve_primary(&primary, cur, scope, head),
-		true => resolve_prim_dot_sec(&primary, cur, scope, in_value),
-	} {
-		Continue(res) => res,
-		Break(typeid) => {
-			cur.skip_block(Block::Angle);
-			return Ok(TypeId { metadata, ..typeid });
+	let start = cur.off;
+	let (mut typeid, params) = if cur.try_symbol(KwNone) {
+		(TypeId::NONE, 0)
+	} else if let Some(primary) = cur.try_ident() {
+		match match cur.try_symbol(Dot) {
+			false => resolve_primary(&primary, cur, scope, head),
+			true => resolve_prim_dot_sec(&primary, cur, scope, in_value),
+		} {
+			Continue(res) => res,
+			Break(typeid) => {
+				cur.skip_block(Block::Angle);
+				return Ok(TypeId { metadata, ..typeid });
+			}
 		}
+	} else {
+		return Err(());
 	};
 
 	typeid.metadata = metadata;
-	typeid.params = parse_typepec_generic(params, cur, scope, primary.span, head);
+	typeid.params = parse_typepec_generic(params, cur, scope, start, head);
 
 	Ok(typeid)
 }
@@ -322,7 +353,7 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 pub fn parse_typespec<'csrc, 'psrc>(
 	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
-) -> Result<TypeId, Metadata> {
+) -> Result<TypeId, ()> {
 	try_parse_typespec(cur, scope, in_value, head)
 		.inspect_err(|_| cur.expected("a type specifier"))
 }

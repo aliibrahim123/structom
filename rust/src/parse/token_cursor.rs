@@ -383,18 +383,22 @@ fn resolve_escapes(cur: &mut StrCursor, buf: &mut Option<String>) {
 		let buf = buf.get_or_insert_default();
 		buf.push_str(&cur.src.str[last_ind..cur.off - 1]);
 
-		let char = match cur.try_eat_token().unwrap() {
-			'n' => Some('\n'),
-			't' => Some('\t'),
-			'r' => Some('\r'),
-			'\\' => Some('\\'),
-			'"' => Some('"'),
-			'u' => parse_unicode_escape(cur, start).ok(),
-			char => {
+		let char = match cur.try_eat_token() {
+			Some('n') => Some('\n'),
+			Some('t') => Some('\t'),
+			Some('r') => Some('\r'),
+			Some('\\') => Some('\\'),
+			Some('"') => Some('"'),
+			Some('u') => parse_unicode_escape(cur, start).ok(),
+			Some(char) => {
 				cur.error(
 					format!("invalid escape code `\\{char}`"),
 					Span::new(start, cur.off),
 				);
+				None
+			}
+			None => {
+				cur.expected("an escape code");
 				None
 			}
 		};

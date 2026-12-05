@@ -110,7 +110,7 @@ fn discover_item(
 	};
 
 	let name = cur.ident().unwrap_or_default();
-	let generic_params = parse_generic_params(cur, true);
+	let generic_params = parse_generic_params(cur, !skip);
 
 	skip_item_body(cur, kind);
 	if skip {
@@ -160,6 +160,10 @@ fn reserve_item(
 		Err(err) => return Err(report_assign_err(err, cur, "items", name, id, None)),
 	};
 
+	if name.val == "_" {
+		return Ok(id);
+	}
+
 	if scope.top.insert(name.val.into(), (file.ns(), id, generic_params_len)).is_some() {
 		cur.error(
 			format!("local item \"{name}\" conflict with an imported item"),
@@ -197,7 +201,7 @@ fn reserve_inner_item(
 fn parse_inner_def_item<'src>(
 	cur: &mut Cursor<'src, '_>, mut ctx: Context<'src, '_, '_>,
 ) -> ControlFlow<TypeId, Metadata> {
-	let item = match parse_item(cur, &mut ctx, |cur, id, ctx| {
+	let (item, id) = match parse_item(cur, &mut ctx, |cur, id, ctx| {
 		let kind = parse_item_kw(cur)?;
 		let name = cur.try_ident().unwrap_or_default();
 		let Ok(id) = reserve_inner_item(&name, id, cur, ctx) else {
@@ -209,7 +213,6 @@ fn parse_inner_def_item<'src>(
 		Continue(item) => item,
 		Break(metadata) => return Continue(metadata),
 	};
-	let id = item.id();
 	_ = ctx.file.define_reserved(id, item);
 	let params = ctx.scope.generics.iter().enumerate().map(|(ind, _)| {
 		TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(ind as u16))
@@ -238,7 +241,7 @@ macro_rules! item_head {
 fn parse_item<'src>(
 	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
 	mut head: item_head!('src),
-) -> ControlFlow<Metadata, Item> {
+) -> ControlFlow<Metadata, (Item, ItemId)> {
 	let start = cur.off;
 	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
 		collect_directives(cur, "item");
@@ -263,7 +266,7 @@ fn parse_item<'src>(
 	if process.is_some() {
 		ctx.post_process.push(process);
 	}
-	Continue(item)
+	Continue((item, id))
 }
 
 fn parse_root_level_item<'src>(
@@ -271,7 +274,7 @@ fn parse_root_level_item<'src>(
 ) {
 	let ItemLoc { id, start, kind } = loc;
 	cur.off = start;
-	let Continue(item) = parse_item(cur, ctx, |cur, _, ctx| {
+	let Continue((item, _)) = parse_item(cur, ctx, |cur, _, ctx| {
 		cur.skip();
 		let name = cur.try_ident().unwrap_or_default();
 		ctx.scope.generics = parse_generic_params(cur, false);
@@ -299,7 +302,10 @@ pub fn parse_decl<'src>(
 	loop {
 		match discover_item(cur, &mut locations, all_file, &mut ctx) {
 			Continue(_) => {}
-			Break(()) if all_file && !cur.is_end() => cur.skip(),
+			Break(()) if all_file && !cur.is_end() => {
+				cur.expected("item definition");
+				cur.skip();
+			}
 			Break(()) => break,
 		}
 	}

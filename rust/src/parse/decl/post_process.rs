@@ -155,7 +155,7 @@ fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -
 			body.as_tagged().unwrap().display(&Void).to_string()
 		}
 	};
-	format!("\"{word}\" can not fit {size} bitfield")
+	format!("\"{word}\" can not fit `{size}` bit bitfield")
 }
 
 #[cfg(feature = "rich-bitfield")]

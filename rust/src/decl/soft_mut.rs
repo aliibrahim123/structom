@@ -96,9 +96,6 @@ impl<'a> SoftMut<'a, Field> {
 		SoftMut(&mut self.0.typeid)
 	}
 	pub fn set_default_value(&mut self, value: Value) {
-		if matches!(self.0.type_, FieldType::Reserved) {
-			return;
-		}
 		self.0.type_ = FieldType::Optional { default_value: Some(value) };
 	}
 	pub fn default_value_mut(self) -> Option<&'a mut Value> {
@@ -107,7 +104,7 @@ impl<'a> SoftMut<'a, Field> {
 			_ => None,
 		}
 	}
-	pub fn metadata_mut(self) -> &'a mut Metadata {
+pub fn metadata_mut(self) -> &'a mut Metadata {
 		&mut self.0.metadata
 	}
 }

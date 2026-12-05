@@ -14,7 +14,6 @@ use crate::{
 pub(crate) enum FieldType {
 	Required,
 	Optional { default_value: Option<Value> },
-	Reserved,
 }
 
 #[derive(Debug, Clone)]
@@ -51,14 +50,14 @@ impl Field {
 		self.id
 	}
 	pub fn is_reserved(&self) -> bool {
-		matches!(self.type_, FieldType::Reserved)
+		self.name == "_"
 	}
 	pub fn is_optional(&self) -> bool {
 		matches!(self.type_, FieldType::Optional { .. })
 	}
 	pub fn default_value(&self) -> Option<&Value> {
 		match &self.type_ {
-			FieldType::Required | FieldType::Reserved => None,
+			FieldType::Required => None,
 			FieldType::Optional { default_value } => default_value.as_ref(),
 		}
 	}
@@ -106,7 +105,7 @@ impl Fields {
 		&mut self, typeid: TypeId, id: Option<u16>,
 	) -> Result<FieldId, AssignError> {
 		let mut field = Field::new("_", typeid);
-		field.type_ = FieldType::Reserved;
+		field.type_ = FieldType::Optional { default_value: None };
 		match id {
 			Some(id) => self.add_field_at(field, id).map_err(|(_, err)| err),
 			None => self.add_field(field).map_err(|(_, err)| err),
@@ -116,7 +115,9 @@ impl Fields {
 		let Some(field) = self.field_by_id(children) else {
 			return Err(AssignError::UnassignedId);
 		};
-		if !matches!(field.typeid.item(), ItemId::ARR | ItemId::LIST) {
+		if !field.typeid.is_builtin()
+			|| !matches!(field.typeid.item(), ItemId::ARR | ItemId::LIST)
+		{
 			return Err(AssignError::InvalidType);
 		}
 		self.tree_children = Some(children);

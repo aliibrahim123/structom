@@ -1,21 +1,24 @@
+use core::ops::ControlFlow::Continue;
+
 use alloc_crate::{format, vec::Vec};
 
 use crate::{
 	decl::{
 		AssignError,
 		items::{
-			Body, Field, Fields, Item, ItemKind as ItemKind2, TagType, Union, Variant,
+			Body, Field, Fields, Item, ItemKind as ItemKind2, TagType, TypeId, Union,
+			Variant,
 		},
 	},
 	parse::{
 		Span,
-		base::Directive,
+		base::{self, Directive},
 		decl::{
 			Context, ItemKind,
 			directives::{Directives, collect_directives, get_metadata_tag},
-			parse_typespec,
+			parse_item_kw, parse_typespec,
 			post_process::{FieldDefault, VarPostProc},
-			report_assign_err,
+			report_assign_err, skip_item_body,
 		},
 		str_cursor::Ident,
 		token_cursor::*,
@@ -35,21 +38,36 @@ pub fn report_fielded_directives(
 	}
 }
 
+fn skip_typeid(cur: &mut Cursor) -> TypeId {
+	if !base::skip_typeid(cur)
+		&& let Continue(kind) = parse_item_kw(cur)
+	{
+		cur.try_ident();
+		skip_item_body(cur, kind);
+	}
+	TypeId::ANY
+}
+
 fn parse_field<'src>(
 	cur: &mut Cursor<'src, '_>, fields: &mut Fields, parent: Option<&Ident>,
 	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context<'src, '_, '_>,
 ) -> Option<()> {
 	let (metadata, id) = get_metadata_tag(cur, "field id");
 
+	let skip = cur.try_symbol(UnitComment);
+
 	let Some(name) = cur.ident() else { return None };
 	let is_opt = cur.try_symbol(Question);
 	_ = cur.eat(Colon);
-	let typeid = parse_typespec(cur, ctx);
+	let typeid = if skip { skip_typeid(cur) } else { parse_typespec(cur, ctx) };
 
 	let mut default_off = None;
 	if cur.try_symbol(Equal) {
 		default_off = Some(cur.off);
 		cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
+	}
+	if skip {
+		return Some(());
 	}
 
 	let mut field = Field::new(name.val, typeid);
@@ -108,11 +126,9 @@ fn parse_fields<'src>(
 	let mut defaults = Vec::new();
 	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
 		if skip {
-			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-			Some(())
-		} else {
-			parse_field(cur, &mut fields, parent, &mut defaults, ctx)
+			cur.off -= 1;
 		}
+		parse_field(cur, &mut fields, parent, &mut defaults, ctx)
 	});
 
 	check_fields(&mut fields, tree, cur, parent);
@@ -123,7 +139,8 @@ pub fn parse_body<'src>(
 	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
 ) -> Option<(Body, Vec<FieldDefault>)> {
-	if let Some(inner) = cur.delim(Block::Paren, |cur| Some(parse_typespec(cur, ctx))) {
+	if let Some(inner) = cur.try_delim(Block::Paren, |cur| Some(parse_typespec(cur, ctx)))
+	{
 		report_fielded_directives(cur, fixed, tree);
 		Some((Body::Tagged(inner), Vec::new()))
 	} else if cur.test(BraceOpen) {
@@ -156,11 +173,17 @@ fn parse_variant<'src>(
 	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
 		collect_directives(cur, "variant tag");
 
+	let skip = cur.try_symbol(UnitComment);
+
 	if let Some((span, _)) = default {
 		Directive::Default.invalid_place(cur, span, false);
 	}
 
 	let Some(name) = cur.ident() else { return None };
+	if skip {
+		skip_item_body(cur, ItemKind::Struct);
+		return Some(());
+	}
 	let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(&name)).unzip();
 
 	let mut variant = Variant::new_compact(name.val.into(), body);
@@ -209,11 +232,9 @@ pub fn parse_union_body<'src>(
 	let mut vars_procs = Vec::new();
 	cur.delim_list::<(), ()>(Block::Brace, |cur, skip| {
 		if skip {
-			cur.skip_until(|cur| cur.test(Comma) || cur.test(BraceClose));
-			Some(())
-		} else {
-			parse_variant(cur, &mut union, &mut vars_procs, ctx)
+			cur.off -= 1;
 		}
+		parse_variant(cur, &mut union, &mut vars_procs, ctx)
 	});
 	(union, vars_procs)
 }
