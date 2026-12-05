@@ -291,6 +291,13 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 		Continue(metadata) => metadata,
 	};
 
+	if cur.try_symbol(KwNone) {
+		let mut typeid = TypeId::NONE;
+		typeid.metadata = metadata;
+		cur.skip_block(Block::Angle);
+		return Ok(typeid);
+	}
+
 	let Some(primary) = cur.try_ident() else {
 		return Err(metadata);
 	};

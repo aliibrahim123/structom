@@ -6,6 +6,8 @@ use core::{
 
 use alloc_crate::boxed::Box;
 
+#[cfg(feature = "parse")]
+use crate::parse::Span;
 use crate::{
 	decl::{
 		items::{FieldId, TypeId, VariantTag},
@@ -99,46 +101,54 @@ impl Variant {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Any(Box<AnyInner>);
+pub struct Annotated(Box<AnnotatedInner>);
 #[derive(Debug, Clone)]
-struct AnyInner {
+struct AnnotatedInner {
 	typeid: TypeId,
 	metadata: Metadata,
+	#[cfg(feature = "parse")]
+	span: Span,
 	value: Value,
 }
-partial_eq_impl!(AnyInner == AnyInner, |a, b| a.typeid == b.typeid && a.value == b.value);
+partial_eq_impl!(AnnotatedInner == AnnotatedInner, |a, b| a.typeid == b.typeid
+	&& a.value == b.value);
 
-impl Eq for AnyInner {}
-impl Hash for AnyInner {
+impl Eq for AnnotatedInner {}
+impl Hash for AnnotatedInner {
 	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
 		self.typeid.hash(state);
 		self.value.hash(state);
 	}
 }
-impl Deref for Any {
+impl Deref for Annotated {
 	type Target = Value;
 	fn deref(&self) -> &Self::Target {
 		&self.0.value
 	}
 }
-impl DerefMut for Any {
+impl DerefMut for Annotated {
 	fn deref_mut(&mut self) -> &mut Self::Target {
 		&mut self.0.value
 	}
 }
-impl Any {
-	pub fn new(typeid: TypeId, value: impl Into<Value>) -> Self {
-		Self(Box::new(AnyInner {
+impl Annotated {
+	fn create(value: Value, typeid: TypeId) -> Self {
+		Self(Box::new(AnnotatedInner {
 			typeid,
 			metadata: Metadata::new(),
-			value: value.into(),
+			#[cfg(feature = "parse")]
+			span: Span::EMPTY,
+			value,
 		}))
 	}
-	pub fn wrap(value: Value) -> Option<Any> {
-		match value {
-			Value::Any(any) => Some(any),
-			_ => Some(Any::new(value.typeid()?, value)),
-		}
+	pub fn wrap(value: impl Into<Value>) -> Self {
+		let value = value.into();
+		let typeid = value.typeid().unwrap_or(TypeId::ANY);
+		Self::create(value, typeid)
+	}
+	pub fn typed(typeid: TypeId, value: Value) -> Self {
+		let typeid = value.typeid().unwrap_or(typeid);
+		Self::create(value, typeid)
 	}
 	pub fn typeid(&self) -> &TypeId {
 		&self.0.typeid
@@ -148,6 +158,14 @@ impl Any {
 	}
 	pub fn metadata_mut(&mut self) -> &mut Metadata {
 		&mut self.0.metadata
+	}
+	#[cfg(feature = "parse")]
+	pub fn span(&self) -> Span {
+		self.0.span
+	}
+	#[cfg(feature = "parse")]
+	pub fn set_span(&mut self, span: Span) {
+		self.0.span = span
 	}
 	pub fn value(&self) -> &Value {
 		&self.0.value
@@ -163,7 +181,7 @@ impl Any {
 		core::mem::take(&mut self.0.value)
 	}
 }
-impl Display for Any {
+impl Display for Annotated {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		Display::fmt(&self.0.value, f)
 	}

@@ -79,12 +79,18 @@ fn check_fields(
 		if let Some(name) = parent { format!(" at {name}") } else { format!("") }
 	};
 	if let Some((children, _)) = tree {
-		match fields.field_by_name(children.val) {
-			Some(field) => fields.as_tree(field.id()).unwrap(),
-			None => cur.error(
+		if let Some(field) = fields.field_by_name(children.val) {
+			if fields.as_tree(field.id()).is_err() {
+				cur.error(
+					format!("field \"{children}\" is not of `arr` or `list` type"),
+					children.span,
+				)
+			}
+		} else {
+			cur.error(
 				format!("field \"{children}\" is not defined{}", at()),
 				children.span,
-			),
+			)
 		}
 	}
 	if fields.finalize().is_err() {

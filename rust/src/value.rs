@@ -18,7 +18,7 @@ mod nb;
 mod rich;
 
 pub use crate::value::{
-	compound::{Any, Struct, Variant},
+	compound::{Annotated, Struct, Variant},
 	map::Map,
 	nb::{Float, Int, Uint},
 	rich::{Bint, Color, Dec, Dur, Inst, Uuid},
@@ -48,7 +48,7 @@ pub enum Value {
 
 	Struct(Struct),
 	Variant(Variant),
-	Any(Any),
+	Annotated(Annotated),
 }
 impl Value {
 	pub fn bytes(bytes: impl IntoIterator<Item = u8>) -> Self {
@@ -93,7 +93,7 @@ impl Value {
 
 			Self::Arr(arr) => {
 				let len = u16::try_from(arr.len()).ok()?;
-				TypeId::arr(common_typeid(arr.iter()), len)
+				TypeId::arr(common_typeid(arr.iter()), len.try_into().ok()?)
 			}
 			Self::Bytes(_) => TypeId::list(TypeId::U8),
 			Self::List(list) => TypeId::list(common_typeid(list.iter())),
@@ -110,24 +110,24 @@ impl Value {
 			Self::Color(_) => TypeId::COLOR,
 
 			Self::Struct(_) | Self::Variant(_) => return None,
-			Self::Any(_) => TypeId::ANY,
+			Self::Annotated(annotated) => annotated.typeid().clone(),
 		})
 	}
 	pub fn unwrap(self) -> Self {
 		match self {
-			Value::Any(any) => any.into_value(),
+			Value::Annotated(annotated) => annotated.into_value(),
 			_ => self,
 		}
 	}
 	pub fn unwrap_ref(&self) -> &Self {
 		match self {
-			Value::Any(any) => any.value(),
+			Value::Annotated(annotated) => annotated.value(),
 			_ => self,
 		}
 	}
 	pub fn unwrap_mut(&mut self) -> &mut Self {
 		match self {
-			Value::Any(any) => any.value_mut(),
+			Value::Annotated(annotated) => annotated.value_mut(),
 			_ => self,
 		}
 	}
@@ -139,7 +139,9 @@ impl Value {
 	}
 }
 fn common_typeid<'a>(mut iter: impl Iterator<Item = &'a Value>) -> TypeId {
-	let Some(first) = iter.next().and_then(Value::typeid) else { return TypeId::ANY };
+	let Some(first) = iter.next().and_then(Value::typeid) else {
+		return TypeId::ANY;
+	};
 	if iter.all(|val| val.typeid().as_ref() == Some(&first)) {
 		first
 	} else {
@@ -187,7 +189,7 @@ value_is![
 
 	is_struct(Struct(_)),
 	is_variant(Variant(_)),
-	is_any(Any(_)),
+	is_annotated(Annotated(_)),
 ];
 value_as_int![
 	as_u8(u8),
@@ -232,8 +234,8 @@ value_as!(value, [
 	as_struct_mut(&mut Struct => &mut Struct),
 	as_variant(Variant => &Variant),
 	as_variant_mut(&mut Variant => &mut Variant),
-	as_any(Any => &Any),
-	as_any_mut(&mut Any => &mut Any),
+	as_annotated(Annotated => &Annotated),
+	as_annotated_mut(&mut Annotated => &mut Annotated),
 ]);
 value_into!(value, [
 	into_arr(Arr => Box<[Value]>),
@@ -246,7 +248,7 @@ value_into!(value, [
 	into_dec(Dec => Dec, *value),
 	into_struct(Struct => Struct),
 	into_variant(Variant => Variant),
-	into_any(Any => Any),
+	into_annotated(Annotated => Annotated),
 ]);
 
 #[cfg(target_pointer_width = "64")]

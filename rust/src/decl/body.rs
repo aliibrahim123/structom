@@ -3,7 +3,7 @@ use compact_str::CompactString;
 use crate::{
 	decl::{
 		AssignError,
-		id::ItemStore,
+		id::{ItemId, ItemStore},
 		items::{FieldId, TypeId},
 		rich::Metadata,
 	},
@@ -113,8 +113,11 @@ impl Fields {
 		}
 	}
 	pub fn as_tree(&mut self, children: FieldId) -> Result<(), AssignError> {
-		if !self.fields.has_index(children.0 as u32) {
+		let Some(field) = self.field_by_id(children) else {
 			return Err(AssignError::UnassignedId);
+		};
+		if !matches!(field.typeid.item(), ItemId::ARR | ItemId::LIST) {
+			return Err(AssignError::InvalidType);
 		}
 		self.tree_children = Some(children);
 		Ok(())

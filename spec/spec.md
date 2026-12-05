@@ -214,7 +214,7 @@ union Union {
 
 ```gramex
 let import = '#' '!' "import" '(' path:str (',' second_param)? (',' path_meta: metamap)? ')';
-let path = url | rel_fs_path | '@' (ns = !'/'+) '/' (ns = _+);
+let path = url | rel_fs_path | '@' (ns = !'/'+) '/' (id = _+);
 let second_param = "as" ns:ident | '[' list<ident> ']';
 ```
 
@@ -831,7 +831,7 @@ field_loop: for field in fields.sort(field => field.id) {
 
 Bit fields ([`bool`](#bool)s) are allocated together as `u8` fields. They fill bits `0` through `7`, and then a new byte is allocated.
 
-Optional fields that are not non-fixed structs allocate an additional bit field after them. If it is `1`, a value is given inside the field. Otherwise, the default value / absent case is used.
+Optional fields other than pointers allocate an additional bit field after them. If it is `1`, a value is given inside the field. Otherwise, the default value / absent case is used.
 
 Unspecified optional pointer fields are encoded as null pointers.
 
@@ -916,7 +916,7 @@ let tree_value = fields_value? '[' children:list<value>? ']';
 
 The `tree` directive marks a struct as a tree struct, giving it a nicer syntax.
 
-`tree` accepts a `children` identifier parameter that specifies the field containing the list of children, its type can be an `arr`, a `list`, or a tagged struct wrapping one of them.
+`tree` accepts a `children` identifier parameter that specifies the field containing the list of children, its type can be an `arr`, a `list`.
 
 A bracket-enclosed list of values can be provided after the fields block as the value of the children field. In that case, the fields block becomes optional.
 
@@ -1547,11 +1547,11 @@ A unit field is a string of a series of numbers, each followed by a unit. The re
 
 ### Parameters
 
-`unitfield` takes a `map<str | str[], { min?: value, max?: value, mult: value }>` parameter that specifies the units and their properties.
+`unitfield` takes a `list<{ name: list<str>, min?: any, max?: any, mult: any }>` parameter that specifies the units and their properties.
 
 Units have the following properties:
 
-- **name**: either one `str` name or an `arr<str>` of names.
+- **name**: `list<str>` of the unit names.
 - **mult**: the unit multiplier.
 - **min**: an optional inclusive lower bound.
 - **max**: an optional inclusive upper bound.
@@ -1573,12 +1573,12 @@ Whitespace between the numbers is ignored.
 #### Example
 
 ```structom
-#unitfield({
-	["GB", "gb"]: { mult: 1_073_741_824 },
-	["MB", "mb"]: { mult: 1_048_576, max: 1023 },
-	["KB", "kb"]: { mult: 1_024, max: 1023 },
-	["B", "b"]: { mult: 1, max: 1023 },
-})
+#unitfield([
+	{ name: ["GB", "gb"], mult: 1_073_741_824 },
+	{ name: ["MB", "mb"], mult: 1_048_576, max: 1023 },
+	{ name: ["KB", "kb"], mult: 1_024, max: 1023 },
+	{ name: ["B", "b"], mult: 1, max: 1023 },
+])
 struct Bytes(u64)
 [
 	Bytes "1.5MB",
@@ -1662,7 +1662,7 @@ The root type is `DeclFile`, which represents a full declaration file.
 }
 
 #0x1009 struct Variant {
-	tag: u16,
+	tag: u32,
 	name: str,
 	body?: Body,
 	rich_notation: list<RichNotation>,
@@ -1926,7 +1926,7 @@ Object notation files are always UTF-8 encoded.
 
 Binary files start with `STOM` (`53 54 4F 4D`) magic number.
 
-Binary declaration files have the extension `.stomo`, but with a root value of [`DeclFile`](#declaration-types).
+Binary declaration files have the extension `.stomb`, but with a root value of [`DeclFile`](#declaration-types).
 
 ## Typeid map
 

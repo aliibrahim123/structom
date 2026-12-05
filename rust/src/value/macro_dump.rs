@@ -2,7 +2,8 @@ use alloc_crate::{borrow::Cow, boxed::Box, string::String, vec::Vec};
 use compact_str::CompactString;
 
 use crate::value::{
-	Any, Bint, Color, Dec, Dur, Float, Inst, Int, Map, Struct, Uint, Uuid, Value, Variant,
+	Annotated, Bint, Color, Dec, Dur, Float, Inst, Int, Map, Struct, Uint, Uuid, Value,
+	Variant,
 };
 
 macro_rules! from_impl {
@@ -237,12 +238,12 @@ try_from_impl!(Value as Dec => Dec, |value| *value);
 from_impl!(Map => Value as Map);
 from_impl!(Struct => Value as Struct);
 from_impl!(Variant => Value as Variant);
-from_impl!(Any => Value as Any);
+from_impl!(Annotated => Value as Annotated);
 
 try_from_impl!(Value as Map => Map);
 try_from_impl!(Value as Struct => Struct);
 try_from_impl!(Value as Variant => Variant);
-try_from_impl!(Value as Any => Any);
+try_from_impl!(Value as Annotated => Annotated);
 
 from_impl!(
 	@[T] Option<T> => Value where { Value: From<T> },
@@ -327,7 +328,7 @@ partial_eq_impl!(Value as Color == Color);
 
 partial_eq_impl!(Value as Struct == Struct);
 partial_eq_impl!(Value as Variant == Variant);
-partial_eq_impl!(Value as Any == Any);
+partial_eq_impl!(Value as Annotated == Annotated);
 
 partial_eq_impl!(@[T] Value == Option<T> where { Value: PartialEq<T> }, |a, b| {
 	match b {

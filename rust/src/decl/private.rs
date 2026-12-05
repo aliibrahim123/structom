@@ -24,6 +24,7 @@ pub fn init_private_file() -> &'static DeclFile {
 	{
 		let unit_type = TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(0));
 		let mut fields = Fields::new(false);
+		fields.add_field(Field::new("name", TypeId::list(TypeId::STR))).unwrap();
 		fields.add_field(Field::new("mult", unit_type.clone())).unwrap();
 		let mut field = Field::new("min", unit_type.clone());
 		field.set_optional(None);

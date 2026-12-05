@@ -1,6 +1,6 @@
 use core::{
 	hash::{BuildHasher, Hash},
-	ops::{Index, IndexMut},
+	ops::Index,
 };
 
 use alloc_crate::boxed::Box;

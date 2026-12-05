@@ -228,18 +228,18 @@ fn resolve_unitfield(
 	};
 
 	cur.off = body.into();
-	let typeid =
-		TypeId::map(TypeId::list(TypeId::STR), unit_def_typeid(unitfield.unit_type()));
+	let typeid = TypeId::list(unit_def_typeid(unitfield.unit_type()));
 	let units = cur
 		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, Some(scope))))
 		.unwrap();
-	let Some(units) = units.into_map() else { return };
-	for (names, mut def) in units.into_iter() {
-		let names = resolve_unit_names(&names, &unitfield, cur, span);
+	let Some(units) = units.into_list() else { return };
+	for mut def in units {
 		let def = def.as_struct_mut().unwrap();
-		let Some(mult) = def.take_field(FieldId(0)) else { continue };
-		let min = def.take_field(FieldId(1));
-		let max = def.take_field(FieldId(2));
+		let Some(names) = def.take_field(FieldId(0)) else { continue };
+		let names = resolve_unit_names(&names, &unitfield, cur, span);
+		let Some(mult) = def.take_field(FieldId(1)) else { continue };
+		let min = def.take_field(FieldId(2));
+		let max = def.take_field(FieldId(3));
 		let unit = Unit::with_bounds(names, mult, min, max);
 		_ = unitfield.add(unit);
 	}

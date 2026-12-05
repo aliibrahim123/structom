@@ -1,6 +1,7 @@
 use core::{
 	fmt::{Debug, Display, Write},
 	hash::{Hash, Hasher},
+	num::NonZeroU16,
 };
 
 use thin_vec::ThinVec;
@@ -35,8 +36,8 @@ impl TypeId {
 		NONE, ANY, BOOL, FAR, U8, U16, U32, U64, I8, I16, I32, I64, F32, F64, F16, STR,
 		MAP, LIST, ARR, INST, DUR, BINT, DEC, UUID, COLOR
 	];
-	pub fn arr(item: TypeId, len: u16) -> Self {
-		let len = TypeId::new_unchecked(DeclNs(0), ItemId(len));
+	pub fn arr(item: TypeId, len: NonZeroU16) -> Self {
+		let len = TypeId::new_unchecked(DeclNs(0), ItemId(len.into()));
 		Self::with_params_unchecked(DeclNs::BUILT_INS, ItemId::ARR, [item, len])
 	}
 	pub fn list(item: TypeId) -> Self {
