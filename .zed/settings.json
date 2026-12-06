@@ -23,11 +23,11 @@
 						"rich-dec",
 						"rich-color",
 						"fs-provider",
-						"chrono",
-						"jiff",
-						"num-bigint",
-						"bigdecimal",
-						"uuid"
+						"integ-chrono",
+						"integ-jiff",
+						"integ-num-bigint",
+						"integ-bigdecimal",
+						"integ-uuid"
 					]
 				}
 			}

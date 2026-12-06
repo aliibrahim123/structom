@@ -58,12 +58,8 @@ impl Profile {
 		let value = if cfg!(feature = "parse") { fields::OBJ } else { 0 }
 			| if cfg!(feature = "bin") { fields::BIN | fields::BIN_SEG } else { 0 }
 			| (fields::DECL | fields::DECL_GEN | fields::RICH)
-			| if cfg!(feature = "rich-uuid") { fields::RICH_UUID } else { 0 }
-			| if cfg!(feature = "rich-inst") { fields::RICH_INST } else { 0 }
-			| if cfg!(feature = "rich-dur") { fields::RICH_DUR } else { 0 }
-			| if cfg!(feature = "rich-bint") { fields::RICH_BINT } else { 0 }
-			| if cfg!(feature = "rich-dec") { fields::RICH_DEC } else { 0 }
-			| if cfg!(feature = "rich-color") { fields::RICH_COLOR } else { 0 }
+			| (fields::RICH_UUID | fields::RICH_INST | fields::RICH_DUR)
+			| (fields::RICH_BINT | fields::RICH_DEC | fields::RICH_COLOR)
 			| if cfg!(feature = "rich-bitfield") { fields::RICH_BITFIELD } else { 0 }
 			| if cfg!(feature = "rich-unitfield") { fields::RICH_UNITFIELD } else { 0 };
 		Self(value)

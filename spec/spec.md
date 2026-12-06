@@ -1726,13 +1726,13 @@ The groups and their extensions are:
 - `decl`: declarations and user-defined items, including the module system and the schema mode of the object notation and binary encoding, having the following extensions:
     - `gen`: generics support for user-defined items.
 
-- `rich`: rich notation, enables the raw values of built-in rich types, having the following extensions:
-    - `uuid`: [`uuid`](#uuid) rich notation.
-    - `inst`: [`inst`](#inst) rich notation.
-    - `dur`: [`dur`](#dur) rich notation.
-    - `bint`: [`bint`](#bint) rich notation.
-    - `dec`: [`dec`](#dec) rich notation.
-    - `color`: [`color`](#color) rich notation.
+- `rich`: rich types, each enabled by its specific extension:
+    - `uuid`: [`uuid`](#uuid) raw value, and rich notation if supported.
+    - `inst`: [`inst`](#inst) raw value, and rich notation if supported.
+    - `dur`: [`dur`](#dur) raw value, and rich notation if supported.
+    - `bint`: [`bint`](#bint) raw value, and rich notation if supported.
+    - `dec`: [`dec`](#dec) raw value, and rich notation if supported.
+    - `color`: [`color`](#color) raw value, and rich notation if supported.
     - `bitfield`: the [`bitfield`](#bitfield) directive.
     - `unitfield`: the [`unitfield`](#unitfield) directive.
 

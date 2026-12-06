@@ -27,16 +27,16 @@ from_impl!(alloc_crate::time::SystemTime => Inst, |value| {
 	};
 	Inst { secs, nanos }
 });
-#[cfg(feature = "chrono")]
+#[cfg(feature = "integ-chrono")]
 from_impl!(@[TZ: chrono::TimeZone] chrono::DateTime<TZ> => Inst, |value| {
 	let value = value.to_utc();
 	Inst { secs: value.timestamp(), nanos: value.timestamp_subsec_nanos() }
 });
-#[cfg(feature = "chrono")]
+#[cfg(feature = "integ-chrono")]
 from_impl!(Inst => chrono::DateTime<chrono::Utc>, |value| {
 	chrono::DateTime::from_timestamp(value.secs, value.nanos).unwrap()
 });
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(jiff::Timestamp => Inst, |value| {
 	let (secs, nanos) = (value.as_second(), value.subsec_nanosecond());
 	if nanos < 0 {
@@ -45,13 +45,13 @@ from_impl!(jiff::Timestamp => Inst, |value| {
 		Inst { secs, nanos: nanos as u32 }
 	}
 });
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(jiff::ZonedDateTime => Inst, |value| value.timestamp().into());
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(Inst => jiff::Timestamp, |value| {
 	jiff::Timestamp::new(value.secs, value.nanos as i32).unwrap()
 });
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(Inst => jiff::ZonedDateTime, |value| {
 	jiff::Timestamp::from(value).to_zoned_datetime(jiff::tz::TimeZone::UTC)
 });
@@ -77,7 +77,7 @@ try_from_impl!(Dur => core::time::Duration, |value| {
 	let secs = u64::try_from(value.secs).map_err(|_| ())?;
 	Ok(core::time::Duration::new(secs, value.nanos))
 });
-#[cfg(feature = "chrono")]
+#[cfg(feature = "integ-chrono")]
 from_impl!(chrono::TimeDelta => Dur, |value| {
 	let (secs, nanos) = (value.num_seconds(), value.subsec_nanos());
 	if nanos < 0 {
@@ -86,11 +86,11 @@ from_impl!(chrono::TimeDelta => Dur, |value| {
 		Dur { secs, nanos: nanos as u32 }
 	}
 });
-#[cfg(feature = "chrono")]
+#[cfg(feature = "integ-chrono")]
 try_from_impl!(Dur => chrono::TimeDelta, |value| {
 	chrono::TimeDelta::new(value.secs, value.nanos).ok_or(())
 });
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(jiff::SignedDuration => Dur, |value| {
 	let (secs, nanos) = (value.as_secs(), value.subsec_nanos());
 	if nanos < 0 {
@@ -99,7 +99,7 @@ from_impl!(jiff::SignedDuration => Dur, |value| {
 		Dur { secs, nanos: nanos as u32 }
 	}
 });
-#[cfg(feature = "jiff")]
+#[cfg(feature = "integ-jiff")]
 from_impl!(Dur => jiff::SignedDuration, |value| {
 	jiff::SignedDuration::new(value.secs, value.nanos as i32)
 });
@@ -113,9 +113,9 @@ impl Default for Bint {
 }
 from_impl!(Vec<u8> => Bint, |value| Bint(value));
 from_impl!(Bint => Vec<u8>, |value| value.0);
-#[cfg(feature = "num-bigint")]
+#[cfg(feature = "integ-num-bigint")]
 from_impl!(num_bigint::BigInt => Bint, |value| Bint(value.to_signed_bytes_le()));
-#[cfg(feature = "num-bigint")]
+#[cfg(feature = "integ-num-bigint")]
 from_impl!(Bint => num_bigint::BigInt, |value| {
 	num_bigint::BigInt::from_signed_bytes_le(&value.0)
 });
@@ -130,13 +130,13 @@ impl Default for Dec {
 		Self { exp: 0, mant: Bint::default() }
 	}
 }
-#[cfg(feature = "bigdecimal")]
+#[cfg(feature = "integ-bigdecimal")]
 try_from_impl!(bigdecimal::BigDecimal => Dec, |value| {
 	let (int, scale) = value.into_bigint_and_exponent();
 	let exp = scale.checked_neg().and_then(|e| i32::try_from(e).ok()).ok_or(())?;
 	Ok(Dec { exp, mant: Bint(int.to_signed_bytes_le()) })
 });
-#[cfg(feature = "bigdecimal")]
+#[cfg(feature = "integ-bigdecimal")]
 from_impl!(Dec => bigdecimal::BigDecimal, |value| {
 	bigdecimal::BigDecimal::new(
 		bigdecimal::num_bigint::BigInt::from_signed_bytes_le(&value.mant.0),
@@ -150,9 +150,9 @@ from_impl!([u8; 16] => Uuid, |value| Uuid(value));
 from_impl!(Uuid => [u8; 16], |value| value.0);
 from_impl!(u128 => Uuid, |value| Uuid(value.to_be_bytes()));
 from_impl!(Uuid => u128, |value| u128::from_be_bytes(value.0));
-#[cfg(feature = "uuid")]
+#[cfg(feature = "integ-uuid")]
 from_impl!(uuid::Uuid => Uuid, |value| Uuid(value.into_bytes()));
-#[cfg(feature = "uuid")]
+#[cfg(feature = "integ-uuid")]
 from_impl!(Uuid => uuid::Uuid, |value| uuid::Uuid::from_bytes(value.0));
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
