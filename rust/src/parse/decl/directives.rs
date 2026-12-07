@@ -1,6 +1,7 @@
 use core::ops::BitOrAssign;
 use core::{fmt::Display, num::NonZeroUsize};
 
+use crate::parse::head::Scope;
 use crate::{
 	decl::rich::Metadata,
 	parse::{
@@ -77,11 +78,13 @@ fn arg_directive(
 	}
 }
 pub fn get_metadata_tag<T: IntFromStr + Display>(
-	cur: &mut Cursor, kind: &str,
+	cur: &mut Cursor, kind: &str, scope: &mut Scope,
 ) -> (Metadata, Option<(T, Span)>) {
 	let mut metadata = Metadata::new();
 	let mut tag = None;
-	while let Some((dir, span)) = meta_loop(cur, MetaContext::Normal, &mut metadata) {
+	while let Some((dir, span)) =
+		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
+	{
 		if dir == Directive::Tag {
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
 			tag = cur.int(kind).or(tag);
@@ -115,13 +118,13 @@ fn post_rich_directive(
 }
 
 pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
-	cur: &mut Cursor<'src, '_>, tag_kind: &str,
+	cur: &mut Cursor<'src, '_>, tag_kind: &str, scope: &mut Scope,
 ) -> (Directives<'src, T>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
 	let mut rich_marker = false;
 	let mut meta_ctx = MetaContext::Normal;
-	while let Some((directive, span)) = meta_loop(cur, meta_ctx, &mut metadata) {
+	while let Some((directive, span)) = meta_loop(cur, meta_ctx, &mut metadata, scope) {
 		use Directive::*;
 		match directive {
 			Tag => {

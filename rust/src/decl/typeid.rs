@@ -127,8 +127,11 @@ impl Display for TypeIdDisplay<'_> {
 		} else if typeid.ns() == DeclNs::GENERIC_PARAMS {
 			write!(f, "GENERIC_PARAM_{:04x}", typeid.item().0)?;
 		} else if let Some(file) = provider.get_file(typeid.ns()) {
-			let item = file.item_by_id(typeid.item()).map_or("_", |i| i.name());
-			write!(f, "\"{}\".{item}", file.path())?;
+			write!(f, "\"{}\".", file.path())?;
+			match file.item_by_id(typeid.item()) {
+				Some(item) => f.write_str(item.name())?,
+				None => write!(f, "UNKNOWN_{:04x}", typeid.item().0)?,
+			}
 		} else {
 			write!(f, "UNKNOWN_{:04x}{:04x}", typeid.ns().0, typeid.item().0)?;
 		}

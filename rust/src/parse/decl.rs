@@ -5,7 +5,10 @@ use core::{
 
 use alloc_crate::{format, vec::Vec};
 
-use crate::parse::decl::{body::parse_item_body, post_process::rich_post_process};
+use crate::parse::{
+	decl::{body::parse_item_body, post_process::rich_post_process},
+	head::UnresolvedKind,
+};
 use crate::{
 	decl::{
 		AssignError, DeclNs,
@@ -154,17 +157,8 @@ fn reserve_item(
 	ctx: &mut Context,
 ) -> Result<ItemId, ()> {
 	let Context { file, scope, .. } = ctx;
-	let generic_params_len = generic_params.len() as u16;
-	let id = match file.reserve(Some(name.val), id.map(|(tag, _)| tag), generic_params) {
-		Ok(id) => id,
-		Err(err) => return Err(report_assign_err(err, cur, "items", name, id, None)),
-	};
 
-	if name.val == "_" {
-		return Ok(id);
-	}
-
-	if scope.top.insert(name.val.into(), (file.ns(), id, generic_params_len)).is_some() {
+	if scope.top.get(name.val).is_some_and(|res| res.0 != file.ns()) {
 		cur.error(
 			format!("local item \"{name}\" conflict with an imported item"),
 			name.span,
@@ -173,7 +167,18 @@ fn reserve_item(
 	if scope.namespaces.contains_key(name.val) {
 		cur.error(format!("local item \"{name}\" conflict with a namespace"), name.span);
 	}
-	Ok(id)
+
+	let generic_params_len = generic_params.len() as u16;
+	file.reserve(Some(name.val), id.map(|(tag, _)| tag), generic_params)
+		.inspect(|id| {
+			if name.val != "_" {
+				scope.top.insert(name.val.into(), (file.ns(), *id, generic_params_len));
+			}
+		})
+		.map_err(|err| {
+			report_assign_err(err, cur, "items", name, id, None);
+			scope.unresolved.insert(name.val.into(), UnresolvedKind::Item);
+		})
 }
 fn reserve_inner_item(
 	name: &Ident, id_dir: Option<(u16, Span)>, cur: &mut Cursor, ctx: &mut Context,
@@ -227,7 +232,7 @@ fn parse_typespec<'src>(
 	base::parse_typespec(cur, scope, false, &mut |cur, scope| {
 		parse_inner_def_item(cur, Context { file, post_process, scope, cur_inner_def_id })
 	})
-	.unwrap_or(TypeId::ANY)
+	.map_or(TypeId::ANY, |(typeid, _)| typeid)
 }
 
 macro_rules! item_head {
@@ -244,7 +249,7 @@ fn parse_item<'src>(
 ) -> ControlFlow<Metadata, (Item, ItemId)> {
 	let start = cur.off;
 	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
-		collect_directives(cur, "item");
+		collect_directives(cur, "item", ctx.scope);
 
 	let Continue((kind, name, id)) = head(cur, id, ctx) else {
 		cur.rewind(start);

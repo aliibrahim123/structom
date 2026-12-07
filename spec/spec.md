@@ -86,7 +86,7 @@ let unit_comments = "/-" /* context defined unit */;
 struct Struct {
 	// line comment
 	/- field1: u8,
-	field1: str,
+	/- @meta field1: str, // @meta is removed not the entier field
 }
 ```
 
@@ -895,7 +895,7 @@ In a definition, the body of a tagged struct is the wrapped inner type inside pa
 
 In the object notation, a tagged struct value is its type specifier followed by the value of its inner type.
 
-The inner value is written without a type specifier, even when tagged structs are nested.
+The inner value is written without a type specifier, even when tagged structs are nested, unless it is an any value.
 
 Tagged structs are transparent in the binary encoding, their encoding is the encoding of their inner type.
 
@@ -905,7 +905,7 @@ Tagged structs are transparent in the binary encoding, their encoding is the enc
 struct A(u32)
 struct B<T>(T)
 
-[A 123, B<A> 456]
+[A 123, B<A> 456, B<B<any>> A 789]
 ```
 
 ![tagged struct example](./tagged_struct_example.svg)
@@ -1004,7 +1004,7 @@ Unions can have [generic parameters](#generics) after their name and can be [def
 ```structom
 union Union<T>(u16) {
 	A, B, C, _,
-	D(union { A, B, C(T) }),
+	D(union { A, B, C(T), D(any) }),
 	#fixed #tree(children) E {
 		name: str,
 		children: list<Union<T>>,
@@ -1028,8 +1028,9 @@ The [type specifier](#type-specifier) can be omitted if the union can be inferre
 
 ```structom
 list<Union<str>> [
-	Union.A, .B,
+	Union<str>.A, .B,
 	.D .C "abc",
+	.D.D Union<color>.D.C "#ff0000"
 	.E { name: "e1" } [
 		.C,
 		.E { name: "e2" },

@@ -81,6 +81,9 @@ impl<'src> Cursor<'src, '_> {
 	pub fn prev(&self) -> Token {
 		self.tokens.0[self.off - 1]
 	}
+	pub fn span_here(&self) -> Span {
+		self.peek().map_or(Span::EMPTY, |t| t.span)
+	}
 	pub fn try_symbol(&mut self, matcher: impl Matcher<Tokens<'src>>) -> bool {
 		self.try_eat(matcher).is_some()
 	}

@@ -104,7 +104,9 @@ pub fn skip_metadata(cur: &mut Cursor) {
 		cur.skip_block(Block::Paren);
 	}
 }
-fn try_metadata(cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata) {
+fn try_metadata(
+	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &mut Scope,
+) {
 	loop {
 		let start = cur.off;
 		let skip = cur.try_symbol(UnitComment);
@@ -129,7 +131,7 @@ fn try_metadata(cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata) {
 		}
 		let items: ThinVec<_> = cur
 			.try_delim_list(Block::Paren, |cur, _| {
-				Some(parse_value(cur, &TypeId::ANY, None))
+				Some(parse_value(cur, &TypeId::ANY, true, scope))
 			})
 			.unwrap_or_default();
 		_ = metadata.add(ident.val, items);
@@ -175,11 +177,11 @@ pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, S
 }
 
 pub fn meta_loop(
-	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata,
+	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &mut Scope,
 ) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
-		try_metadata(cur, ctx, metadata);
+		try_metadata(cur, ctx, metadata, scope);
 		if let Some(res) = try_directive(cur, ctx) {
 			return Some(res);
 		} else if cur.off == start {
@@ -188,9 +190,10 @@ pub fn meta_loop(
 	}
 }
 
-pub fn directiveless_meta(cur: &mut Cursor) -> Metadata {
+pub fn directiveless_meta(cur: &mut Cursor, scope: &mut Scope) -> Metadata {
 	let mut metadata = Metadata::new();
-	while let Some((directive, span)) = meta_loop(cur, MetaContext::Normal, &mut metadata)
+	while let Some((directive, span)) =
+		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
 	{
 		directive.invalid_place(cur, span, true);
 	}
@@ -224,12 +227,17 @@ fn parse_arr_typespec<'csrc, 'psrc>(
 	head: head_type!('csrc, 'psrc),
 ) -> TypeId {
 	let typeid = cur.delim(Block::Angle, |cur| {
-		let item = parse_typespec(cur, scope, false, head).ok()?;
+		let (item, _) = parse_typespec(cur, scope, false, head)?;
 		cur.eat(Comma).ok()?;
 		let nb = cur.int("`arr` length")?.0;
 		Some(TypeId::arr(item, nb))
 	});
 	typeid.unwrap_or(TypeId::ANY)
+}
+fn resolve_top(primary: &Ident, scope: &mut Scope) -> Option<(TypeId, u16)> {
+	scope
+		.resolve_top(primary.val)
+		.or_else(|| scope.unresolved.contains_key(primary.val).then(|| (TypeId::ANY, 0)))
 }
 fn resolve_primary<'csrc, 'psrc>(
 	primary: &Ident, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>,
@@ -246,10 +254,8 @@ fn resolve_primary<'csrc, 'psrc>(
 		Continue((typeid, params))
 	} else if let Some(id) = scope.generics.iter().position(|name| primary == name) {
 		Continue((TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(id as u16)), 0))
-	} else if let Some(res) = scope.resolve_top(primary.val) {
+	} else if let Some(res) = resolve_top(primary, scope) {
 		Continue(res)
-	} else if scope.unresolved.contains_key(primary.val) {
-		Break(TypeId::ANY)
 	} else {
 		cur.error(format!("undefined item \"{primary}\""), primary.span);
 		return Break(TypeId::ANY);
@@ -273,9 +279,9 @@ fn resolve_prim_dot_sec(
 			TypeId::new_unchecked(file.ns, item.id),
 			item.generic_params().len() as u16,
 		))
-	} else if in_value && let Some((typeid, _)) = scope.resolve_top(primary.val) {
+	} else if in_value && let Some(res) = resolve_top(primary, scope) {
 		cur.off -= 2;
-		return Break(typeid);
+		return Continue(res);
 	} else {
 		if !matches!(scope.unresolved.get(primary.val), Some(UnresolvedKind::NameSpace)) {
 			cur.error(format!("undefined namespace \"{primary}\""), primary.span);
@@ -294,7 +300,7 @@ pub fn skip_typeid(cur: &mut Cursor) -> bool {
 	skiped
 }
 fn parse_typepec_generic<'csrc, 'psrc>(
-	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, start: usize,
+	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, start: Span,
 	head: head_type!('csrc, 'psrc),
 ) -> ThinVec<TypeId> {
 	let mut list: ThinVec<_> = cur
@@ -303,14 +309,14 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 				skip_typeid(cur);
 				Some(TypeId::ANY)
 			} else {
-				parse_typespec(cur, scope, false, head).ok()
+				parse_typespec(cur, scope, false, head).map(|(typeid, _)| typeid)
 			}
 		})
 		.unwrap_or_default();
 	if list.len() != params as usize {
 		cur.error(
 			format!("expected {params} generic parameters, got {}", list.len()),
-			cur.tokens.0[start].span.join(cur.prev().span),
+			start.join(cur.prev().span),
 		);
 		list.resize(params as usize, TypeId::ANY);
 	}
@@ -320,13 +326,13 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 pub fn try_parse_typespec<'csrc, 'psrc>(
 	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
-) -> Result<TypeId, ()> {
+) -> Option<(TypeId, Span)> {
 	let metadata = match head(cur, scope) {
-		Break(typeid) => return Ok(typeid),
+		Break(typeid) => return Some((typeid, Span::EMPTY)),
 		Continue(metadata) => metadata,
 	};
 
-	let start = cur.off;
+	let start = cur.span_here();
 	let (mut typeid, params) = if cur.try_symbol(KwNone) {
 		(TypeId::NONE, 0)
 	} else if let Some(primary) = cur.try_ident() {
@@ -337,23 +343,29 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 			Continue(res) => res,
 			Break(typeid) => {
 				cur.skip_block(Block::Angle);
-				return Ok(TypeId { metadata, ..typeid });
+				return Some((
+					TypeId { metadata, ..typeid },
+					start.join(cur.prev().span),
+				));
 			}
 		}
 	} else {
-		return Err(());
+		return None;
 	};
 
 	typeid.metadata = metadata;
 	typeid.params = parse_typepec_generic(params, cur, scope, start, head);
 
-	Ok(typeid)
+	Some((typeid, start.join(cur.prev().span)))
 }
 
 pub fn parse_typespec<'csrc, 'psrc>(
 	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
-) -> Result<TypeId, ()> {
-	try_parse_typespec(cur, scope, in_value, head)
-		.inspect_err(|_| cur.expected("a type specifier"))
+) -> Option<(TypeId, Span)> {
+	let res = try_parse_typespec(cur, scope, in_value, head);
+	if res.is_none() {
+		cur.expected("a type specifier");
+	}
+	res
 }

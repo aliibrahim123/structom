@@ -31,7 +31,7 @@ use crate::{
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
-		value::parse_value,
+		value::{parse_value, parse_value_local},
 	},
 	utils::BoolExt,
 	value::Value,
@@ -111,17 +111,16 @@ fn parse_bitfield_field(
 ) -> Option<()> {
 	let Some(name) = cur.ident() else { return None };
 	_ = cur.eat(Colon);
-	let start = cur.peek().map_or(Span::EMPTY, |t| t.span);
 
-	let type_ = if let Some((val, _)) = cur.try_int::<NonZeroU16>("bitfield field size") {
-		BitFieldType::Atomic(val)
-	} else {
-		let ty = base::parse_typespec(cur, scope, false, &mut |cur, _| {
-			Continue(directiveless_meta(cur))
-		});
-		BitFieldType::Typed(ty.ok()?)
-	};
-	let type_span = start.join(cur.prev().span);
+	let (type_, type_span) =
+		if let Some((val, _)) = cur.try_int::<NonZeroU16>("bitfield field size") {
+			(BitFieldType::Atomic(val), Span::EMPTY)
+		} else {
+			base::parse_typespec(cur, scope, false, &mut |cur, scope| {
+				Continue(directiveless_meta(cur, scope))
+			})
+			.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
+		};
 
 	if !skip {
 		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, scope.prov)) {
@@ -155,7 +154,7 @@ fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -
 			body.as_tagged().unwrap().display(&Void).to_string()
 		}
 	};
-	format!("\"{word}\" can not fit `{size}` bit bitfield")
+	format!("`{word}` can not fit `{size}` bit bitfield")
 }
 
 #[cfg(feature = "rich-bitfield")]
@@ -230,7 +229,7 @@ fn resolve_unitfield(
 	cur.off = body.into();
 	let typeid = TypeId::list(unit_def_typeid(unitfield.unit_type()));
 	let units = cur
-		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, Some(scope))))
+		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, true, scope)))
 		.unwrap();
 	let Some(units) = units.into_list() else { return };
 	for mut def in units {
@@ -271,12 +270,13 @@ pub fn rich_post_process(
 }
 
 fn resolve_fields_defaults(
-	cur: &mut Cursor, defaults: &mut [FieldDefault], fields: &Fields, scope: &mut Scope,
+	cur: &mut Cursor, defaults: &mut [FieldDefault], fields: &Fields,
+	file: &DeclFileBuilder, scope: &mut Scope,
 ) {
 	for FieldDefault { id, offset, value } in defaults {
 		cur.rewind(*offset);
 		let typeid = fields.field_by_id(*id).unwrap().typeid();
-		*value = parse_value(cur, typeid, Some(scope));
+		*value = parse_value_local(cur, typeid, scope, file);
 		if !cur.test(Comma) && !cur.test(BraceClose) {
 			cur.expected(Comma.expected())
 		}
@@ -294,18 +294,18 @@ pub fn resolve_defaults(
 		let typeid = TypeId::with_params_unchecked(file.ns(), *item_id, params);
 		cur.off = *body;
 		*value = cur
-			.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, Some(scope))))
+			.delim(Block::Paren, |cur| Some(parse_value_local(cur, &typeid, scope, file)))
 			.unwrap_or_default();
 	}
 	if !fields_defaults.is_empty() {
 		let fields = item.as_struct().unwrap().as_fields().unwrap();
-		resolve_fields_defaults(cur, fields_defaults, fields, scope)
+		resolve_fields_defaults(cur, fields_defaults, fields, file, scope)
 	}
 	for VarPostProc { tag, fields_defaults, .. } in variants_procs {
 		if !fields_defaults.is_empty() {
 			let var = item.as_union().unwrap().variant_by_tag(*tag).unwrap();
 			let fields = var.body().unwrap().as_fields().unwrap();
-			resolve_fields_defaults(cur, fields_defaults, fields, scope)
+			resolve_fields_defaults(cur, fields_defaults, fields, file, scope)
 		}
 	}
 }

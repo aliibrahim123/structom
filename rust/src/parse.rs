@@ -46,7 +46,7 @@ pub fn parse_logic<T>(
 	};
 	let tokens = Tokens(&tokens);
 	let mut cur = Cursor::new(&tokens, &src, &options, &mut errors);
-	let mut scope = Scope::new(Some(()), prov);
+	let mut scope = Scope::new(prov);
 	let Ok(metadata) = resolve_head(&mut cur, &mut scope) else {
 		return ParseResult::new(value, errors);
 	};
