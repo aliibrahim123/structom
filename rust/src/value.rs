@@ -7,7 +7,7 @@ use alloc_crate::{boxed::Box, string::String, vec::Vec};
 use compact_str::CompactString;
 
 use crate::{
-	decl::items::TypeId,
+	decl::items::{TypeId, VariantTag},
 	value::macro_dump::{value_as, value_as_int, value_into, value_is},
 };
 
@@ -67,6 +67,9 @@ impl Value {
 	}
 	pub fn take(&mut self) -> Self {
 		core::mem::take(self)
+	}
+	pub fn variant(tag: VariantTag, value: impl Into<Value>) -> Self {
+		Self::Variant(Variant::tagged(tag, value))
 	}
 	pub fn typeid(&self) -> Option<TypeId> {
 		Some(match self {

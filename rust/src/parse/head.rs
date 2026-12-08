@@ -8,7 +8,7 @@ use crate::{
 	decl::{
 		DeclFileBox, DeclNs, DeclProv,
 		items::{ItemId, TypeId},
-		provider::{ImportError, ImportResult},
+		provider::{ImportError, ImportResult, Void},
 		rich::Metadata,
 	},
 	parse::{
@@ -50,7 +50,7 @@ fn parse_import<'src>(
 		}
 
 		let meta = cur.test(BraceOpen).then(|| {
-			parse_value(cur, &TypeId::map(TypeId::ANY, TypeId::ANY), true, scope)
+			parse_value(cur, &TypeId::map(TypeId::ANY, TypeId::ANY), true, scope, &Void)
 		});
 		Some(Import { path, ns, items, meta })
 	})
@@ -172,9 +172,8 @@ pub enum UnresolvedKind {
 	Rich,
 }
 
-pub struct Scope<'src, 'prov> {
-	pub prov: &'prov dyn DeclProv,
-
+#[derive(Debug, Default)]
+pub struct Scope<'src> {
 	pub namespaces: HashMap<&'src str, DeclFileBox>,
 	pub unnamespaced: Vec<DeclFileBox>,
 	pub top: HashMap<CompactString, (DeclNs, ItemId, u16)>,
@@ -184,34 +183,9 @@ pub struct Scope<'src, 'prov> {
 	pub unresolved: HashMap<CompactString, UnresolvedKind>,
 	pub profile: Profile,
 }
-impl<'prov> Scope<'_, 'prov> {
-	pub fn new(prov: &'prov dyn DeclProv) -> Self {
-		Self {
-			prov,
-			unnamespaced: Vec::new(),
-			namespaces: HashMap::default(),
-			top: HashMap::default(),
-			generics: Vec::default(),
-			unresolved: HashMap::default(),
-			profile: Profile::new(),
-		}
-	}
-	pub fn resolve_top(&mut self, name: &str) -> Option<(TypeId, u16)> {
-		if let Some(&(ns, item, params)) = self.top.get(name) {
-			return Some((TypeId::new_unchecked(ns, item), params));
-		}
-		self.unnamespaced.iter().find_map(|file| {
-			file.item_by_name(name).and_then(|item| {
-				let params = item.generic_params().len() as u16;
-				self.top.insert(name.into(), (file.ns, item.id, params));
-				Some((TypeId::new_unchecked(file.ns, item.id), params))
-			})
-		})
-	}
-}
 
 fn parse_head<'src>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src, '_>,
+	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>,
 ) -> Result<(Metadata, Vec<Import<'src>>), ()> {
 	let mut imports = Vec::new();
 	let mut metadata = Metadata::new();
@@ -299,7 +273,7 @@ fn add_specified_imports(
 }
 fn add_import<'src>(
 	res: Result<DeclFileBox, ImportError>, import: &Import<'src>,
-	scope: &mut Scope<'src, '_>, cur: &mut Cursor,
+	scope: &mut Scope<'src>, cur: &mut Cursor,
 ) {
 	let Import { path, ns, items, .. } = import;
 	let file = import_res_into_file(res, path, cur);
@@ -330,12 +304,12 @@ fn add_import<'src>(
 	}
 }
 
-pub fn resolve_head<'src, 'prov>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src, 'prov>,
+pub fn resolve_head<'src>(
+	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) -> Result<Metadata, ()> {
 	let (metadata, imports) = parse_head(cur, scope)?;
 	for import in imports {
-		match scope.prov.import_file(&import.path.val, import.meta.as_ref()) {
+		match prov.import_file(&import.path.val, import.meta.as_ref()) {
 			ImportResult::Ok(file) => add_import(Ok(file), &import, scope, cur),
 			ImportResult::Err(err) => add_import(Err(err), &import, scope, cur),
 			ImportResult::Future(_) => cur.error(
@@ -347,12 +321,12 @@ pub fn resolve_head<'src, 'prov>(
 	Ok(metadata)
 }
 
-pub async fn resolve_head_async<'src, 'prov>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src, 'prov>,
+pub async fn resolve_head_async<'src>(
+	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) -> Result<Metadata, ()> {
 	let (metadata, imports) = parse_head(cur, scope)?;
 	for import in imports {
-		match scope.prov.import_file(&import.path.val, import.meta.as_ref()) {
+		match prov.import_file(&import.path.val, import.meta.as_ref()) {
 			ImportResult::Ok(file) => add_import(Ok(file), &import, scope, cur),
 			ImportResult::Err(err) => add_import(Err(err), &import, scope, cur),
 			ImportResult::Future(future) => add_import(future.await, &import, scope, cur),

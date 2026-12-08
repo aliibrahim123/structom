@@ -37,7 +37,7 @@ impl Default for ParseOptions {
 
 pub fn parse_logic<T>(
 	src: &str, path: &str, options: ParseOptions, prov: &dyn DeclProv, mut value: T,
-	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src, '_>),
+	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src>),
 ) -> ParseResult<T> {
 	let mut src = Source::new(src, path);
 	let mut errors = Vec::new();
@@ -46,8 +46,8 @@ pub fn parse_logic<T>(
 	};
 	let tokens = Tokens(&tokens);
 	let mut cur = Cursor::new(&tokens, &src, &options, &mut errors);
-	let mut scope = Scope::new(prov);
-	let Ok(metadata) = resolve_head(&mut cur, &mut scope) else {
+	let mut scope = Scope::default();
+	let Ok(metadata) = resolve_head(&mut cur, &mut scope, prov) else {
 		return ParseResult::new(value, errors);
 	};
 	parse(&mut value, metadata, &mut cur, &mut scope);
@@ -60,6 +60,6 @@ pub fn parse_decl_file(
 	let file = DeclFileBuilder::new(path);
 	parse_logic(src, path, options, prov, file, |file, metadata, cur, scope| {
 		*file.metadata_mut() = metadata;
-		parse_decl(cur, true, file, scope);
+		parse_decl(cur, true, file, scope, prov);
 	})
 }

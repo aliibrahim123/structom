@@ -6,8 +6,9 @@ use thin_vec::ThinVec;
 
 use crate::{
 	decl::{
-		DeclNs,
+		DeclNs, DeclProv,
 		items::{ItemId, TypeId, builtin_by_name},
+		provider::Void,
 		rich::Metadata,
 	},
 	parse::{
@@ -131,7 +132,7 @@ fn try_metadata(
 		}
 		let items: ThinVec<_> = cur
 			.try_delim_list(Block::Paren, |cur, _| {
-				Some(parse_value(cur, &TypeId::ANY, true, scope))
+				Some(parse_value(cur, &TypeId::ANY, true, scope, &Void))
 			})
 			.unwrap_or_default();
 		_ = metadata.add(ident.val, items);
@@ -218,13 +219,12 @@ pub fn skip_meta(cur: &mut Cursor) {
 
 macro_rules! head_type {
 	($csrc:lifetime, $psrc:lifetime) => { &mut impl FnMut(
-		&mut Cursor<$csrc, '_>, &mut Scope<'psrc, '_>
+		&mut Cursor<$csrc, '_>, &mut Scope<'psrc>
 	) -> ControlFlow<TypeId, Metadata> };
 }
 
 fn parse_arr_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>,
-	head: head_type!('csrc, 'psrc),
+	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, head: head_type!('csrc, 'psrc),
 ) -> TypeId {
 	let typeid = cur.delim(Block::Angle, |cur| {
 		let (item, _) = parse_typespec(cur, scope, false, head)?;
@@ -234,13 +234,21 @@ fn parse_arr_typespec<'csrc, 'psrc>(
 	});
 	typeid.unwrap_or(TypeId::ANY)
 }
-fn resolve_top(primary: &Ident, scope: &mut Scope) -> Option<(TypeId, u16)> {
-	scope
-		.resolve_top(primary.val)
-		.or_else(|| scope.unresolved.contains_key(primary.val).then(|| (TypeId::ANY, 0)))
+fn resolve_top(name: &str, scope: &mut Scope) -> Option<(TypeId, u16)> {
+	if let Some(&(ns, item, params)) = scope.top.get(name) {
+		return Some((TypeId::new_unchecked(ns, item), params));
+	}
+	for file in &scope.unnamespaced {
+		if let Some(item) = file.item_by_name(name) {
+			let params = item.generic_params().len() as u16;
+			scope.top.insert(name.into(), (file.ns, item.id, params));
+			return Some((TypeId::new_unchecked(file.ns, item.id), params));
+		}
+	}
+	scope.unresolved.contains_key(name).then(|| (TypeId::ANY, 0))
 }
 fn resolve_primary<'csrc, 'psrc>(
-	primary: &Ident, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>,
+	primary: &Ident, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>,
 	head: head_type!('csrc, 'psrc),
 ) -> ControlFlow<TypeId, (TypeId, u16)> {
 	if *primary == "arr" {
@@ -254,7 +262,7 @@ fn resolve_primary<'csrc, 'psrc>(
 		Continue((typeid, params))
 	} else if let Some(id) = scope.generics.iter().position(|name| primary == name) {
 		Continue((TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(id as u16)), 0))
-	} else if let Some(res) = resolve_top(primary, scope) {
+	} else if let Some(res) = resolve_top(primary.val, scope) {
 		Continue(res)
 	} else {
 		cur.error(format!("undefined item \"{primary}\""), primary.span);
@@ -279,7 +287,7 @@ fn resolve_prim_dot_sec(
 			TypeId::new_unchecked(file.ns, item.id),
 			item.generic_params().len() as u16,
 		))
-	} else if in_value && let Some(res) = resolve_top(primary, scope) {
+	} else if in_value && let Some(res) = resolve_top(primary.val, scope) {
 		cur.off -= 2;
 		return Continue(res);
 	} else {
@@ -300,7 +308,7 @@ pub fn skip_typeid(cur: &mut Cursor) -> bool {
 	skiped
 }
 fn parse_typepec_generic<'csrc, 'psrc>(
-	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, start: Span,
+	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, start: Span,
 	head: head_type!('csrc, 'psrc),
 ) -> ThinVec<TypeId> {
 	let mut list: ThinVec<_> = cur
@@ -324,7 +332,7 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 }
 
 pub fn try_parse_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
+	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
 ) -> Option<(TypeId, Span)> {
 	let metadata = match head(cur, scope) {
@@ -333,7 +341,7 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 	};
 
 	let start = cur.span_here();
-	let (mut typeid, params) = if cur.try_symbol(KwNone) {
+	let (mut typeid, params) = if !in_value && cur.try_symbol(KwNone) {
 		(TypeId::NONE, 0)
 	} else if let Some(primary) = cur.try_ident() {
 		match match cur.try_symbol(Dot) {
@@ -360,7 +368,7 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 }
 
 pub fn parse_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc, '_>, in_value: bool,
+	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, in_value: bool,
 	head: head_type!('csrc, 'psrc),
 ) -> Option<(TypeId, Span)> {
 	let res = try_parse_typespec(cur, scope, in_value, head);

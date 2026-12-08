@@ -18,7 +18,7 @@ use crate::decl::{
 };
 use crate::{
 	decl::{
-		AssignError,
+		AssignError, DeclProv,
 		items::{DeclFileBuilder, FieldId, Fields, ItemId, SoftMut, TypeId, VariantTag},
 		provider::{LocalScope, Void},
 		rich::RichNotation,
@@ -107,7 +107,7 @@ fn report_bitfield_field_error(
 #[cfg(feature = "rich-bitfield")]
 fn parse_bitfield_field(
 	cur: &mut Cursor, bitfield: &mut BitField, skip: bool, span: Span,
-	file: &mut DeclFileBuilder, scope: &mut Scope,
+	file: &mut DeclFileBuilder, scope: &mut Scope, prov: &dyn DeclProv,
 ) -> Option<()> {
 	let Some(name) = cur.ident() else { return None };
 	_ = cur.eat(Colon);
@@ -123,7 +123,7 @@ fn parse_bitfield_field(
 		};
 
 	if !skip {
-		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, scope.prov)) {
+		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, prov)) {
 			Ok(_) => {}
 			Err(err) => report_bitfield_field_error(cur, err, &name, type_span, span),
 		}
@@ -160,7 +160,7 @@ fn invalid_bitfield_error(file: &DeclFileBuilder, owner: RichOwner, size: u16) -
 #[cfg(feature = "rich-bitfield")]
 fn resolve_bitfield(
 	cur: &mut Cursor, body_off: NonZeroUsize, file: &mut DeclFileBuilder,
-	scope: &mut Scope, span: Span, owner: RichOwner,
+	scope: &mut Scope, span: Span, owner: RichOwner, prov: &dyn DeclProv,
 ) {
 	cur.off = body_off.into();
 	let Some((bitfield, has_size, size)) = cur.delim(Block::Paren, |cur| {
@@ -174,7 +174,7 @@ fn resolve_bitfield(
 
 		let mut bitfield = BitField::new(size);
 		cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
-			parse_bitfield_field(cur, &mut bitfield, skip, span, file, scope)
+			parse_bitfield_field(cur, &mut bitfield, skip, span, file, scope, prov)
 		});
 
 		Some((bitfield, has_size, size))
@@ -229,7 +229,7 @@ fn resolve_unitfield(
 	cur.off = body.into();
 	let typeid = TypeId::list(unit_def_typeid(unitfield.unit_type()));
 	let units = cur
-		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, true, scope)))
+		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, true, scope, &Void)))
 		.unwrap();
 	let Some(units) = units.into_list() else { return };
 	for mut def in units {
@@ -246,11 +246,11 @@ fn resolve_unitfield(
 
 fn resolve_rich(
 	cur: &mut Cursor, dirs: &PostRichDirectives, owner: RichOwner,
-	file: &mut DeclFileBuilder, scope: &mut Scope,
+	file: &mut DeclFileBuilder, scope: &mut Scope, prov: &dyn DeclProv,
 ) {
 	#[cfg(feature = "rich-bitfield")]
 	if let Some((span, body)) = dirs.bitfield {
-		resolve_bitfield(cur, body, file, scope, span, owner);
+		resolve_bitfield(cur, body, file, scope, span, owner, prov);
 	}
 	#[cfg(feature = "rich-unitfield")]
 	if let Some((span, body)) = dirs.unitfield {
@@ -259,24 +259,24 @@ fn resolve_rich(
 }
 pub fn rich_post_process(
 	cur: &mut Cursor, process: &PostProcess, file: &mut DeclFileBuilder,
-	scope: &mut Scope,
+	scope: &mut Scope, prov: &dyn DeclProv,
 ) {
 	let id = process.id;
-	resolve_rich(cur, &process.rich, RichOwner::Item(id), file, scope);
+	resolve_rich(cur, &process.rich, RichOwner::Item(id), file, scope, prov);
 
 	for VarPostProc { tag, rich, .. } in &process.variants_procs {
-		resolve_rich(cur, rich, RichOwner::Variant(id, *tag), file, scope);
+		resolve_rich(cur, rich, RichOwner::Variant(id, *tag), file, scope, prov);
 	}
 }
 
 fn resolve_fields_defaults(
 	cur: &mut Cursor, defaults: &mut [FieldDefault], fields: &Fields,
-	file: &DeclFileBuilder, scope: &mut Scope,
+	file: &DeclFileBuilder, scope: &mut Scope, prov: &dyn DeclProv,
 ) {
 	for FieldDefault { id, offset, value } in defaults {
 		cur.rewind(*offset);
 		let typeid = fields.field_by_id(*id).unwrap().typeid();
-		*value = parse_value_local(cur, typeid, scope, file);
+		*value = parse_value_local(cur, typeid, scope, file, prov);
 		if !cur.test(Comma) && !cur.test(BraceClose) {
 			cur.expected(Comma.expected())
 		}
@@ -284,7 +284,7 @@ fn resolve_fields_defaults(
 }
 pub fn resolve_defaults(
 	cur: &mut Cursor, process: &mut PostProcess, file: &mut DeclFileBuilder,
-	scope: &mut Scope,
+	scope: &mut Scope, prov: &dyn DeclProv,
 ) {
 	let PostProcess { id: item_id, default, fields_defaults, variants_procs, .. } =
 		process;
@@ -294,18 +294,20 @@ pub fn resolve_defaults(
 		let typeid = TypeId::with_params_unchecked(file.ns(), *item_id, params);
 		cur.off = *body;
 		*value = cur
-			.delim(Block::Paren, |cur| Some(parse_value_local(cur, &typeid, scope, file)))
+			.delim(Block::Paren, |cur| {
+				Some(parse_value_local(cur, &typeid, scope, file, prov))
+			})
 			.unwrap_or_default();
 	}
 	if !fields_defaults.is_empty() {
 		let fields = item.as_struct().unwrap().as_fields().unwrap();
-		resolve_fields_defaults(cur, fields_defaults, fields, file, scope)
+		resolve_fields_defaults(cur, fields_defaults, fields, file, scope, prov)
 	}
 	for VarPostProc { tag, fields_defaults, .. } in variants_procs {
 		if !fields_defaults.is_empty() {
 			let var = item.as_union().unwrap().variant_by_tag(*tag).unwrap();
 			let fields = var.body().unwrap().as_fields().unwrap();
-			resolve_fields_defaults(cur, fields_defaults, fields, file, scope)
+			resolve_fields_defaults(cur, fields_defaults, fields, file, scope, prov)
 		}
 	}
 }

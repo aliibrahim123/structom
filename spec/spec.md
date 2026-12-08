@@ -895,7 +895,7 @@ In a definition, the body of a tagged struct is the wrapped inner type inside pa
 
 In the object notation, a tagged struct value is its type specifier followed by the value of its inner type.
 
-The inner value is written without a type specifier, even when tagged structs are nested, unless it is an any value.
+The inner value is written without a type specifier, even when tagged structs are nested, unless it is an any value or rich type.
 
 Tagged structs are transparent in the binary encoding, their encoding is the encoding of their inner type.
 
@@ -1004,7 +1004,7 @@ Unions can have [generic parameters](#generics) after their name and can be [def
 ```structom
 union Union<T>(u16) {
 	A, B, C, _,
-	D(union { A, B, C(T), D(any) }),
+	D(union { A, B, C(T) }),
 	#fixed #tree(children) E {
 		name: str,
 		children: list<Union<T>>,
@@ -1030,7 +1030,6 @@ The [type specifier](#type-specifier) can be omitted if the union can be inferre
 list<Union<str>> [
 	Union<str>.A, .B,
 	.D .C "abc",
-	.D.D Union<color>.D.C "#ff0000"
 	.E { name: "e1" } [
 		.C,
 		.E { name: "e2" },
@@ -1306,8 +1305,6 @@ Rich types are types that have two forms:
 - **Rich notation**: additional object value forms for parsers that support them.
 
 Rich notations are optional. Parsers that support them can use them to provide a richer user experience, while parsers that do not should dump them as-is.
-
-If the type is inferred, the type specifier can be omitted.
 
 `rich` is an item/variant-level [directive](#metadata-and-directives) that marks an item as a rich type. If a mismatching value syntax is provided, the value is dumped instead of raising an error.
 

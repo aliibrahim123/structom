@@ -4,6 +4,7 @@ use core::{
 	num::NonZeroU16,
 };
 
+use alloc_crate::{borrow::Cow, vec::Vec};
 use thin_vec::ThinVec;
 
 use crate::{
@@ -79,6 +80,9 @@ impl TypeId {
 	pub fn metadata_mut(&mut self) -> &mut Metadata {
 		&mut self.metadata
 	}
+	pub fn resolve_params<'a>(&'a self, params: &'a [TypeId]) -> Cow<'a, TypeId> {
+		resolve_params(self, params).0
+	}
 	pub fn display<'a>(&'a self, provider: &'a dyn DeclProv) -> TypeIdDisplay<'a> {
 		TypeIdDisplay { typeid: self, provider }
 	}
@@ -112,6 +116,34 @@ impl Hash for TypeId {
 		self.ns.hash(state);
 		self.item.hash(state);
 		self.params.hash(state);
+	}
+}
+
+const ANY: &'static TypeId = &TypeId::ANY;
+fn resolve_params<'a>(ty: &'a TypeId, params: &'a [TypeId]) -> (Cow<'a, TypeId>, bool) {
+	if ty.ns() == DeclNs::GENERIC_PARAMS {
+		let param = params.get(ty.item().0 as usize).unwrap_or(ANY);
+		(Cow::Borrowed(param), true)
+	} else {
+		let mut new_params = None;
+		for (index, param) in ty.params().iter().enumerate() {
+			let (param, changed) = resolve_params(param, params);
+			if changed | new_params.is_some() {
+				let new_params = new_params.get_or_insert_with(|| {
+					let mut new_params = ThinVec::with_capacity(ty.params().len());
+					new_params.extend_from_slice(&ty.params()[..index]);
+					new_params
+				});
+				new_params.push(param.into_owned())
+			}
+		}
+		if let Some(new) = new_params {
+			let mut typeid = TypeId::with_params_unchecked(ty.ns(), ty.item(), new);
+			*typeid.metadata_mut() = typeid.metadata().clone();
+			(Cow::Owned(typeid), true)
+		} else {
+			(Cow::Borrowed(ty), false)
+		}
 	}
 }
 

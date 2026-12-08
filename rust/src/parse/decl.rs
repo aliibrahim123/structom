@@ -5,9 +5,12 @@ use core::{
 
 use alloc_crate::{format, vec::Vec};
 
-use crate::parse::{
-	decl::{body::parse_item_body, post_process::rich_post_process},
-	head::UnresolvedKind,
+use crate::{
+	decl::DeclProv,
+	parse::{
+		decl::{body::parse_item_body, post_process::rich_post_process},
+		head::UnresolvedKind,
+	},
 };
 use crate::{
 	decl::{
@@ -39,8 +42,9 @@ mod post_process;
 struct Context<'src, 'other, 'prov> {
 	file: &'other mut DeclFileBuilder,
 	post_process: &'other mut Vec<PostProcess>,
-	scope: &'other mut Scope<'src, 'prov>,
-	cur_inner_def_id: &'other mut u16,
+	prov: &'prov dyn DeclProv,
+	scope: &'other mut Scope<'src>,
+	inner_def_top: &'other mut u16,
 }
 
 #[derive(Debug)]
@@ -186,7 +190,7 @@ fn reserve_inner_item(
 	let id = match id_dir {
 		Some((id, _)) => id,
 		None => loop {
-			let cur_id = &mut *ctx.cur_inner_def_id;
+			let cur_id = &mut *ctx.inner_def_top;
 			if ctx.file.item_by_id(ItemId(*cur_id)).is_none() {
 				break *cur_id;
 			}
@@ -228,9 +232,10 @@ fn parse_inner_def_item<'src>(
 fn parse_typespec<'src>(
 	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
 ) -> TypeId {
-	let Context { file, post_process, scope, cur_inner_def_id } = ctx;
+	let Context { file, post_process, scope, inner_def_top, prov } = ctx;
 	base::parse_typespec(cur, scope, false, &mut |cur, scope| {
-		parse_inner_def_item(cur, Context { file, post_process, scope, cur_inner_def_id })
+		let ctx = Context { file, post_process, scope, inner_def_top, prov: *prov };
+		parse_inner_def_item(cur, ctx)
 	})
 	.map_or(TypeId::ANY, |(typeid, _)| typeid)
 }
@@ -293,16 +298,12 @@ fn parse_root_level_item<'src>(
 
 pub fn parse_decl<'src>(
 	cur: &mut Cursor<'src, '_>, all_file: bool, file: &mut DeclFileBuilder,
-	scope: &mut Scope<'src, '_>,
+	scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) {
 	let mut locations = Vec::new();
-	let mut post_process = Vec::new();
-	let mut ctx = Context {
-		file,
-		post_process: &mut post_process,
-		scope,
-		cur_inner_def_id: &mut u16::MAX,
-	};
+	let mut post_process = &mut Vec::new();
+	let mut ctx =
+		Context { file, post_process, scope, prov, inner_def_top: &mut u16::MAX };
 
 	loop {
 		match discover_item(cur, &mut locations, all_file, &mut ctx) {
@@ -321,11 +322,11 @@ pub fn parse_decl<'src>(
 	let end = cur.off;
 
 	#[cfg(any(feature = "rich-bitfield", feature = "rich-unitfield"))]
-	for process in &post_process {
-		rich_post_process(cur, process, file, scope)
+	for process in &*post_process {
+		rich_post_process(cur, process, file, scope, prov)
 	}
-	for process in &mut post_process {
-		resolve_defaults(cur, process, file, scope);
+	for process in post_process {
+		resolve_defaults(cur, process, file, scope, prov);
 		commit_defaults(process, file);
 	}
 
