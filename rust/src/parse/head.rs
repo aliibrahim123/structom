@@ -43,7 +43,11 @@ fn parse_import<'src>(
 		let (ns, items) = if cur.try_ident_kw("as") {
 			(cur.ident(), None)
 		} else {
-			(None, cur.try_delim_list(Block::Bracket, |cur, _| cur.ident()))
+			let imports = cur.try_delim_list(Block::Bracket, |cur| {
+				let skip = cur.try_symbol(UnitComment);
+				cur.ident().filter(|_| !skip)
+			});
+			(None, imports)
 		};
 		if second_param_start != cur.off {
 			cur.comma_unless_end();

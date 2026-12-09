@@ -124,10 +124,7 @@ fn parse_fields<'src>(
 ) -> (Body, Vec<FieldDefault>) {
 	let mut fields = Fields::new(fixed.is_some());
 	let mut defaults = Vec::new();
-	cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
-		if skip {
-			cur.off -= 1;
-		}
+	cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
 		parse_field(cur, &mut fields, parent, &mut defaults, ctx)
 	});
 
@@ -230,10 +227,7 @@ pub fn parse_union_body<'src>(
 
 	let mut union = Union::new(tag_type);
 	let mut vars_procs = Vec::new();
-	cur.delim_list::<(), ()>(Block::Brace, |cur, skip| {
-		if skip {
-			cur.off -= 1;
-		}
+	cur.delim_list::<(), ()>(Block::Brace, |cur| {
 		parse_variant(cur, &mut union, &mut vars_procs, ctx)
 	});
 	(union, vars_procs)

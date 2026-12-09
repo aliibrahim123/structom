@@ -1,9 +1,12 @@
 use core::{
 	fmt::Display,
 	ops::ControlFlow::{Break, Continue},
+	str::FromStr,
 };
 
 use alloc_crate::{borrow::Cow, format, string::ToString, vec::Vec};
+use compact_str::ToCompactString;
+use gramex::str::hex;
 
 use crate::{
 	decl::{
@@ -16,24 +19,25 @@ use crate::{
 		Span,
 		base::{directiveless_meta, skip_typeid, try_parse_typespec},
 		head::Scope,
+		str_cursor::Cursor as StrCursor,
 		token_cursor::{self, *},
-		tokens::{Block, Sign, Token, TokenKind},
+		tokens::{Block, FloatKind, IntBase, Sign, Token, TokenKind},
 	},
 	utils::BoolExt,
-	value::Value,
+	value::{Float, Int, Uint, Value},
 };
 
 pub fn parse_value(
 	cur: &mut Cursor, typeid: &TypeId, only_builtin: bool, scope: &mut Scope,
 	prov: &dyn DeclProv,
 ) -> Value {
-	parse_base(cur, typeid, only_builtin, scope, prov)
+	parse_base(cur, typeid, scope, prov).unwrap_or_default()
 }
 pub fn parse_value_local(
 	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, file: &DeclFileBuilder,
 	prov: &dyn DeclProv,
 ) -> Value {
-	parse_base(cur, typeid, false, scope, &LocalScope::new_build(file, prov))
+	parse_base(cur, typeid, scope, &LocalScope::new_build(file, prov)).unwrap_or_default()
 }
 
 #[derive(Debug)]
@@ -126,7 +130,6 @@ fn parse_bool(cur: &mut Cursor) -> Option<Value> {
 		None
 	}
 }
-
 fn parse_int(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
 	let (kind, min, max) = match type_ {
 		ItemId::U8 => ("`u8` value", 0, u8::MAX as u64),
@@ -142,21 +145,152 @@ fn parse_int(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
 	let (mag, is_neg, _) = cur.int(kind, min, max)?;
 	let signed = || if is_neg { mag.wrapping_neg() as i64 } else { mag as i64 };
 	Some(match type_ {
-		ItemId::U8 => Value::from(mag as u8),
-		ItemId::U16 => Value::from(mag as u16),
-		ItemId::U32 => Value::from(mag as u32),
-		ItemId::U64 => Value::from(mag),
-		ItemId::I8 => Value::from(signed() as i8),
-		ItemId::I16 => Value::from(signed() as i16),
-		ItemId::I32 => Value::from(signed() as i32),
-		ItemId::I64 => Value::from(signed()),
+		ItemId::U8 => Value::Uint(Uint::U8(mag as u8)),
+		ItemId::U16 => Value::Uint(Uint::U16(mag as u16)),
+		ItemId::U32 => Value::Uint(Uint::U32(mag as u32)),
+		ItemId::U64 => Value::Uint(Uint::U64(mag)),
+		ItemId::I8 => Value::Int(Int::I8(signed() as i8)),
+		ItemId::I16 => Value::Int(Int::I16(signed() as i16)),
+		ItemId::I32 => Value::Int(Int::I32(signed() as i32)),
+		ItemId::I64 => Value::Int(Int::I64(signed())),
 		_ => unreachable!(),
 	})
 }
 
-fn parse_builtin(cur: &mut Cursor, typeid: &TypeId) -> Option<Value> {
-	let typ = typeid.item();
-	todo!()
+#[cfg(feature = "f16")]
+use half::f16 as F16;
+#[cfg(not(feature = "f16"))]
+use half::f16 as F16;
+
+fn parse_float(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
+	let (kind, has_dash, span) = match cur.peek().copied() {
+		Some(Token { kind: TokenKind::Float { kind, has_dash }, span }) => {
+			(kind, has_dash, span)
+		}
+		Some(Token {
+			kind: TokenKind::Int { base: IntBase::Dec, has_dash, .. },
+			span,
+		}) => (FloatKind::Normal, has_dash, span),
+		_ => {
+			cur.expected("a float");
+			return None;
+		}
+	};
+	cur.skip();
+	Some(match (kind, type_) {
+		(FloatKind::PosInf, ItemId::F16) => Value::Float(F16::INFINITY.into()),
+		(FloatKind::PosInf, ItemId::F32) => Value::Float(Float::F32(f32::INFINITY)),
+		(FloatKind::PosInf, ItemId::F64) => Value::Float(Float::F64(f64::INFINITY)),
+		(FloatKind::NegInf, ItemId::F16) => Value::Float(F16::NEG_INFINITY.into()),
+		(FloatKind::NegInf, ItemId::F32) => Value::Float(Float::F32(f32::NEG_INFINITY)),
+		(FloatKind::NegInf, ItemId::F64) => Value::Float(Float::F64(f64::NEG_INFINITY)),
+		#[cfg(feature = "f16")]
+		(FloatKind::Nan, ItemId::F16) => Value::Float(Float::F16_NAN),
+		#[cfg(not(feature = "f16"))]
+		(FloatKind::Nan, ItemId::F16) => Value::Float(Float::F32_NAN),
+		(FloatKind::Nan, ItemId::F32) => Value::Float(Float::F32_NAN),
+		(FloatKind::Nan, ItemId::F64) => Value::Float(Float::F64_NAN),
+		_ => {
+			let src = cur.src.source_of(span);
+			let raw = if has_dash { &src.replace('_', "") } else { src };
+			let Ok(value) = f64::from_str(raw) else {
+				cur.error(format!("invalid float value `{src}`"), span);
+				return None;
+			};
+			match type_ {
+				#[cfg(feature = "f16")]
+				ItemId::F16 => Value::Float(Float::f16(half::f16::from_f64(value))),
+				#[cfg(not(feature = "f16"))]
+				ItemId::F16 => Value::Float(Float::f32(value as f32)),
+				ItemId::F32 => Value::Float(Float::f32(value as f32)),
+				ItemId::F64 => Value::Float(Float::f64(value)),
+				_ => unreachable!(),
+			}
+		}
+	})
+}
+fn parse_str(cur: &mut Cursor) -> Option<Value> {
+	cur.str().map(|str| Value::Str(str.val.into_owned().into()))
+}
+fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
+	loop {
+		cur.skip_ws();
+		if let Ok(dg) = cur.eat(hex) {
+			return Some(dg.chars().next().unwrap().to_digit(16).unwrap() as u8);
+		} else if cur.is_end() {
+			return None;
+		} else {
+			cur.skip()
+		}
+	}
+}
+fn parse_bytes(cur: &mut Cursor) -> Option<Value> {
+	let Ok(Token { kind: TokenKind::Bytes { unterminated }, span }) = cur.eat(Bytes)
+	else {
+		return None;
+	};
+	let end = span.end() - if unterminated { 0 } else { 1 };
+	let mut cur =
+		StrCursor::new(cur.src, Some(Span::new(span.start() + 1, end)), cur.errors);
+	let mut bytes = Vec::new();
+	while let Some(dg1) = parse_byte_char(&mut cur)
+		&& let Some(dg2) = parse_byte_char(&mut cur)
+	{
+		bytes.push(dg1 << 4 & dg2)
+	}
+	Some(Value::Bytes(bytes))
+}
+fn parse_list(
+	cur: &mut Cursor, item_id: &TypeId, len: Option<u16>, scope: &mut Scope,
+	prov: &dyn DeclProv,
+) -> Option<Value> {
+	let start = cur.span_here();
+	let is_list = cur.test(BraceOpen);
+	let mut items = cur.delim_list::<_, Vec<_>>(Block::Bracket, |cur| {
+		parse_base(cur, item_id, scope, prov)
+	});
+	is_list.then(|| match len {
+		Some(len) => {
+			if items.len() != len as usize {
+				cur.error(
+					format!("expected `{len}` items, got `{}`", items.len()),
+					start.join(cur.prev().span),
+				)
+			}
+			items.resize(len as usize, Value::None);
+			Value::Arr(items.into_boxed_slice())
+		}
+		None => Value::List(items),
+	})
+}
+fn parse_builtin(
+	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
+) -> Option<Value> {
+	match typeid.item() {
+		ItemId::NONE => parse_none(cur),
+		ItemId::BOOL => parse_bool(cur),
+		ItemId::ANY => todo!(),
+		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64 | ItemId::I8)
+		| (ItemId::I16 | ItemId::I32 | ItemId::I64) => parse_int(cur, typeid.item()),
+		ItemId::F16 | ItemId::F32 | ItemId::F64 => parse_float(cur, typeid.item()),
+		ItemId::STR => parse_str(cur),
+		ItemId::MAP => todo!(),
+		ItemId::LIST => {
+			let item = typeid.params().get(1).unwrap_or(ANY);
+			parse_list(cur, item, None, scope, prov)
+		}
+		ItemId::ARR => {
+			let (item, len) = typeid.arr_param().unwrap_or((ANY, 0));
+			parse_list(cur, item, Some(len), scope, prov)
+		}
+		ItemId::INST => todo!(),
+		ItemId::DUR => todo!(),
+		ItemId::BINT => todo!(),
+		ItemId::DEC => todo!(),
+		ItemId::UUID => todo!(),
+		ItemId::COLOR => todo!(),
+		_ => unreachable!(),
+	}
 }
 fn parse_fields(cur: &mut Cursor, typeid: &TypeId, fields: &Fields) -> Option<Value> {
 	Some(Value::None)
@@ -167,7 +301,7 @@ fn parse_body<'a>(
 ) -> Option<Value> {
 	match resolve_leaf_type(cur, typeid, scope, prov) {
 		Some((_, LeafKind::None)) => Some(Value::None),
-		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid),
+		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid, scope, prov),
 		Some((typeid, LeafKind::Fields(fields))) => parse_fields(cur, &typeid, fields),
 		Some((typeid, LeafKind::Union(union))) => {
 			_ = cur.eat(Dot);
@@ -204,11 +338,13 @@ fn parse_body<'a>(
 }
 
 fn parse_base(
-	cur: &mut Cursor, typeid: &TypeId, only_builtin: bool, scope: &mut Scope,
-	prov: &dyn DeclProv,
-) -> Value {
+	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
+) -> Option<Value> {
 	let metadata = directiveless_meta(cur, scope);
-	let skip = cur.try_symbol(UnitComment);
+	if cur.try_symbol(UnitComment) {
+		skip_value(cur);
+		return None;
+	}
 
 	let specified =
 		try_parse_typespec(cur, scope, true, &mut |_, _| Continue(Metadata::new()));
@@ -221,7 +357,5 @@ fn parse_base(
 			(spec, false)
 		}
 	});
-
-	cur.skip_until(|cur| cur.test(Comma) || cur.test(ParenClose) || cur.test(BraceClose));
-	Value::None
+	parse_body(cur, typeid, scope, prov)
 }

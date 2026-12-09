@@ -134,7 +134,7 @@ fn try_metadata(
 			continue;
 		}
 		let items: ThinVec<_> = cur
-			.try_delim_list(Block::Paren, |cur, _| {
+			.try_delim_list(Block::Paren, |cur| {
 				Some(parse_value(cur, &TypeId::ANY, true, scope, &Void))
 			})
 			.unwrap_or_default();
@@ -315,8 +315,8 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 	head: head_type!('csrc, 'psrc),
 ) -> ThinVec<TypeId> {
 	let mut list: ThinVec<_> = cur
-		.try_delim_list(Block::Angle, |cur, skip| {
-			if skip {
+		.try_delim_list(Block::Angle, |cur| {
+			if cur.try_symbol(UnitComment) {
 				skip_typeid(cur);
 				Some(TypeId::ANY)
 			} else {

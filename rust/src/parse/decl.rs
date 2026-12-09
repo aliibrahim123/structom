@@ -64,7 +64,8 @@ fn parse_generic_params<'src>(
 	cur: &mut Cursor<'src, '_>, report_error: bool,
 ) -> Vec<&'src str> {
 	let mut generic_params = Vec::new();
-	cur.try_delim_list::<(), ()>(Block::Angle, |cur, skip| {
+	cur.try_delim_list::<(), ()>(Block::Angle, |cur| {
+		let skip = cur.try_symbol(UnitComment);
 		let Some(param) = cur.ident() else { return None };
 		if !skip && generic_params.contains(&param.val) {
 			if report_error {

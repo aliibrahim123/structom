@@ -106,6 +106,11 @@ impl<'src> Cursor<'src, '_> {
 		}
 		matcher.test(self.slice, &mut ((self.off as isize + offset) as usize))
 	}
+	pub fn skip_ws(&mut self) {
+		while matches!(self.peek(), Some(' ' | '\n' | '\t' | '\r')) {
+			self.skip()
+		}
+	}
 	pub fn try_until(&mut self, char: char) -> bool {
 		let res = self.slice[self.off..].find(char);
 		self.off = res.map_or(self.slice.len(), |i| self.off + i + char.len_utf8());

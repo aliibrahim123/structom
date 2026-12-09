@@ -106,9 +106,10 @@ fn report_bitfield_field_error(
 
 #[cfg(feature = "rich-bitfield")]
 fn parse_bitfield_field(
-	cur: &mut Cursor, bitfield: &mut BitField, skip: bool, span: Span,
-	file: &mut DeclFileBuilder, scope: &mut Scope, prov: &dyn DeclProv,
+	cur: &mut Cursor, bitfield: &mut BitField, span: Span, file: &mut DeclFileBuilder,
+	scope: &mut Scope, prov: &dyn DeclProv,
 ) -> Option<()> {
+	let skip = cur.try_symbol(UnitComment);
 	let Some(name) = cur.ident() else { return None };
 	_ = cur.eat(Colon);
 
@@ -175,8 +176,8 @@ fn resolve_bitfield(
 		}
 
 		let mut bitfield = BitField::new(size);
-		cur.try_delim_list::<(), ()>(Block::Brace, |cur, skip| {
-			parse_bitfield_field(cur, &mut bitfield, skip, span, file, scope, prov)
+		cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
+			parse_bitfield_field(cur, &mut bitfield, span, file, scope, prov)
 		});
 
 		Some((bitfield, has_size, size))

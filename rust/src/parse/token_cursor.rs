@@ -174,7 +174,7 @@ impl<'src> Cursor<'src, '_> {
 		}
 	}
 	pub fn delim_list<T, V: VecLike<T> + Default>(
-		&mut self, block: Block, item: impl FnMut(&mut Self, bool) -> Option<T>,
+		&mut self, block: Block, item: impl FnMut(&mut Self) -> Option<T>,
 	) -> V {
 		let (open, _) = block.delim_tags();
 		if !self.test(open) {
@@ -184,7 +184,7 @@ impl<'src> Cursor<'src, '_> {
 		self.try_delim_list(block, item).unwrap()
 	}
 	pub fn try_delim_list<T, V: VecLike<T> + Default>(
-		&mut self, block: Block, mut item: impl FnMut(&mut Self, bool) -> Option<T>,
+		&mut self, block: Block, mut item: impl FnMut(&mut Self) -> Option<T>,
 	) -> Option<V> {
 		let (open, close) = block.delim_tags();
 		let mut items = V::default();
@@ -195,11 +195,8 @@ impl<'src> Cursor<'src, '_> {
 			if self.is_end() {
 				panic!();
 			}
-			let skip = self.try_symbol(UnitComment);
-			if let Some(item) = item(self, skip) {
-				if !skip {
-					items.push(item)
-				};
+			if let Some(item) = item(self) {
+				items.push(item);
 				if !(self.try_symbol(Comma) || self.test(close)) {
 					self.expected(Comma.expected())
 				}
