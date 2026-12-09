@@ -1,4 +1,7 @@
-use core::ops::ControlFlow::{self, Break, Continue};
+use core::{
+	num::NonZeroU16,
+	ops::ControlFlow::{self, Break, Continue},
+};
 
 use alloc_crate::{format, string::ToString};
 
@@ -229,8 +232,8 @@ fn parse_arr_typespec<'csrc, 'psrc>(
 	let typeid = cur.delim(Block::Angle, |cur| {
 		let (item, _) = parse_typespec(cur, scope, false, head)?;
 		cur.eat(Comma).ok()?;
-		let nb = cur.int("`arr` length")?.0;
-		Some(TypeId::arr(item, nb))
+		let nb = cur.int("`arr` length", 1, u16::MAX as u64)?.0;
+		Some(TypeId::arr(item, NonZeroU16::new(nb as u16).unwrap()))
 	});
 	typeid.unwrap_or(TypeId::ANY)
 }

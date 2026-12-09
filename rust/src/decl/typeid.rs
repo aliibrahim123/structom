@@ -66,6 +66,9 @@ impl TypeId {
 	pub fn is_builtin(&self) -> bool {
 		self.ns == DeclNs::BUILT_INS
 	}
+	pub fn is(&self, other: &TypeId) -> bool {
+		self == other || *self == TypeId::ANY
+	}
 	pub fn strip_metadata(&self) -> Self {
 		Self {
 			ns: self.ns,

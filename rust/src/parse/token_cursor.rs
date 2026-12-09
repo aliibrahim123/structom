@@ -16,7 +16,7 @@ use crate::{
 			Block, IntBase, Sign, Source, StrKind, Token, TokenKind, TokenTag, Tokens,
 		},
 	},
-	utils::{IntFromStr, VecLike},
+	utils::VecLike,
 };
 pub use TokenTag::*;
 pub use gramex::cursor::Cursor as _;
@@ -125,11 +125,13 @@ impl<'src> Cursor<'src, '_> {
 			Cow::Owned(val) => StrCursor::new_resolved(src, val, str.span, errors),
 		}
 	}
-	pub fn try_int<T: IntFromStr + Display>(&mut self, kind: &str) -> Option<(T, Span)> {
-		self.try_eat(Int).and_then(|token| parse_int(token, kind, self))
+	pub fn try_int(
+		&mut self, kind: &str, min: i64, max: u64,
+	) -> Option<(u64, bool, Span)> {
+		self.try_eat(Int).and_then(|token| parse_int(token, kind, min, max, self))
 	}
-	pub fn int<T: IntFromStr + Display>(&mut self, kind: &str) -> Option<(T, Span)> {
-		self.eat(Int).ok().and_then(|token| parse_int(token, kind, self))
+	pub fn int(&mut self, kind: &str, min: i64, max: u64) -> Option<(u64, bool, Span)> {
+		self.eat(Int).ok().and_then(|token| parse_int(token, kind, min, max, self))
 	}
 	pub fn comma_unless_end(&mut self) {
 		if !self.try_symbol(Comma) && !self.peek().is_some_and(|t| t.is_block_closer()) {
@@ -290,10 +292,9 @@ impl<'slice> Matcher<Tokens<'slice>> for TokenTag {
 		})
 	}
 }
-
-fn parse_int<T: IntFromStr + Display>(
-	token: Token, kind: &str, cur: &mut Cursor,
-) -> Option<(T, Span)> {
+pub(crate) fn parse_int(
+	token: Token, kind: &str, min: i64, max: u64, cur: &mut Cursor,
+) -> Option<(u64, bool, Span)> {
 	let Token { kind: TokenKind::Int { base, has_dash, sign }, span } = token else {
 		unreachable!()
 	};
@@ -307,18 +308,25 @@ fn parse_int<T: IntFromStr + Display>(
 		if sign != Sign::None { 1 } else { 0 } + if base != IntBase::Dec { 2 } else { 0 };
 	let digits = &cur.src.source_of(span)[dg_start..];
 	let digits = if has_dash { &digits.replace('_', "") } else { digits };
-	match T::from_str(digits, radix, sign == Sign::Neg) {
-		Some(nb) => Some((nb, span)),
-		None => {
-			let raw = cur.src.source_of(token.span);
-			let (min, max) = T::BOUNDS;
-			let msg = format!(
-				"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"
-			);
-			cur.error(msg, token.span);
-			None
+	let is_neg = sign == Sign::Neg;
+
+	let Some(mag) = u64::from_str_radix(digits, radix).ok().filter(|&mag| {
+		if min >= 0 {
+			!is_neg && mag >= min as u64 && mag <= max
+		} else {
+			if is_neg { mag <= min.unsigned_abs() } else { mag <= max }
 		}
-	}
+	}) else {
+		let raw = cur.src.source_of(token.span);
+		cur.error(
+			format!(
+				"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"
+			),
+			token.span,
+		);
+		return None;
+	};
+	Some((mag, is_neg, span))
 }
 
 fn resolve_str_normal<'src>(

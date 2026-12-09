@@ -151,7 +151,7 @@ pub fn parse_body<'src>(
 	}
 }
 
-fn var_tag_out_range(cur: &mut Cursor, tag: Option<(u32, Span)>, tag_type: TagType) {
+fn var_tag_out_range(cur: &mut Cursor, tag: Option<(u64, Span)>, tag_type: TagType) {
 	let (tag, span) = tag.unwrap();
 	let (ty, max) = match tag_type {
 		TagType::U8 => ("`u8`", u8::MAX as u64),
@@ -171,7 +171,7 @@ fn parse_variant<'src>(
 	ctx: &mut Context<'src, '_, '_>,
 ) -> Option<()> {
 	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
-		collect_directives(cur, "variant tag", ctx.scope);
+		collect_directives(cur, "variant tag", u32::MAX as u64, ctx.scope);
 
 	let skip = cur.try_symbol(UnitComment);
 
@@ -194,7 +194,7 @@ fn parse_variant<'src>(
 
 	match match tag {
 		None => union.add_variant(variant),
-		Some((id, _)) => union.add_variant_at(variant, id),
+		Some((id, _)) => union.add_variant_at(variant, id as u32),
 	} {
 		Ok(tag) => {
 			let fields_defaults = fields_defaults.unwrap_or_default();

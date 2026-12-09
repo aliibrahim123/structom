@@ -254,9 +254,10 @@ fn parse_item<'src>(
 ) -> ControlFlow<Metadata, (Item, ItemId)> {
 	let start = cur.off;
 	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
-		collect_directives(cur, "item", ctx.scope);
+		collect_directives(cur, "item", u16::MAX as u64, ctx.scope);
 
-	let Continue((kind, name, id)) = head(cur, id, ctx) else {
+	let Continue((kind, name, id)) = head(cur, id.map(|(v, s)| (v as u16, s)), ctx)
+	else {
 		cur.rewind(start);
 		report_directives(cur);
 		return Break(metadata);

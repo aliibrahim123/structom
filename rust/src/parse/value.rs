@@ -1,4 +1,7 @@
-use core::ops::ControlFlow::{Break, Continue};
+use core::{
+	fmt::Display,
+	ops::ControlFlow::{Break, Continue},
+};
 
 use alloc_crate::{borrow::Cow, format, string::ToString, vec::Vec};
 
@@ -13,8 +16,8 @@ use crate::{
 		Span,
 		base::{directiveless_meta, skip_typeid, try_parse_typespec},
 		head::Scope,
-		token_cursor::*,
-		tokens::Block,
+		token_cursor::{self, *},
+		tokens::{Block, Sign, Token, TokenKind},
 	},
 	utils::BoolExt,
 	value::Value,
@@ -109,8 +112,51 @@ fn skip_value(cur: &mut Cursor) -> Option<Value> {
 	Some(Value::None)
 }
 
-fn parse_builtin(cur: &mut Cursor, typeid: &TypeId) -> Option<Value> {
+fn parse_none(cur: &mut Cursor) -> Option<Value> {
+	_ = cur.eat(KwNone);
 	Some(Value::None)
+}
+fn parse_bool(cur: &mut Cursor) -> Option<Value> {
+	if cur.try_symbol(KwFalse) {
+		Some(Value::Bool(false))
+	} else if cur.try_symbol(KwTrue) {
+		Some(Value::Bool(true))
+	} else {
+		cur.expected(["`false`", "`true`"]);
+		None
+	}
+}
+
+fn parse_int(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
+	let (kind, min, max) = match type_ {
+		ItemId::U8 => ("`u8` value", 0, u8::MAX as u64),
+		ItemId::U16 => ("`u16` value", 0, u16::MAX as u64),
+		ItemId::U32 => ("`u32` value", 0, u32::MAX as u64),
+		ItemId::U64 => ("`u64` value", 0, u64::MAX),
+		ItemId::I8 => ("`i8` value", i8::MIN as i64, i8::MAX as u64),
+		ItemId::I16 => ("`i16` value", i16::MIN as i64, i16::MAX as u64),
+		ItemId::I32 => ("`i32` value", i32::MIN as i64, i32::MAX as u64),
+		ItemId::I64 => ("`i64` value", i64::MIN, i64::MAX as u64),
+		_ => unreachable!(),
+	};
+	let (mag, is_neg, _) = cur.int(kind, min, max)?;
+	let signed = || if is_neg { mag.wrapping_neg() as i64 } else { mag as i64 };
+	Some(match type_ {
+		ItemId::U8 => Value::from(mag as u8),
+		ItemId::U16 => Value::from(mag as u16),
+		ItemId::U32 => Value::from(mag as u32),
+		ItemId::U64 => Value::from(mag),
+		ItemId::I8 => Value::from(signed() as i8),
+		ItemId::I16 => Value::from(signed() as i16),
+		ItemId::I32 => Value::from(signed() as i32),
+		ItemId::I64 => Value::from(signed()),
+		_ => unreachable!(),
+	})
+}
+
+fn parse_builtin(cur: &mut Cursor, typeid: &TypeId) -> Option<Value> {
+	let typ = typeid.item();
+	todo!()
 }
 fn parse_fields(cur: &mut Cursor, typeid: &TypeId, fields: &Fields) -> Option<Value> {
 	Some(Value::None)
@@ -167,15 +213,13 @@ fn parse_base(
 	let specified =
 		try_parse_typespec(cur, scope, true, &mut |_, _| Continue(Metadata::new()));
 	let (typeid, ignore) = specified.as_ref().map_or((typeid, false), |(spec, span)| {
-		let exp = if *typeid != TypeId::ANY && spec != typeid {
-			format_args!("`{}`", typeid.display(prov))
-		} else if *typeid == TypeId::ANY && only_builtin && !spec.is_builtin() {
-			format_args!("builtin type")
+		if !spec.is(typeid) {
+			let exp = typeid.display(prov);
+			cur.error(format!("expected `{exp}`, got `{}`", spec.display(prov)), *span);
+			(spec, true)
 		} else {
-			return (spec, false);
-		};
-		cur.error(format!("expected {exp}, got {}", spec.display(prov)), *span);
-		(spec, true)
+			(spec, false)
+		}
 	});
 
 	cur.skip_until(|cur| cur.test(Comma) || cur.test(ParenClose) || cur.test(BraceClose));

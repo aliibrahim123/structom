@@ -11,7 +11,6 @@ use crate::{
 		token_cursor::*,
 		tokens::Block,
 	},
-	utils::IntFromStr,
 };
 use alloc_crate::format;
 
@@ -34,8 +33,8 @@ impl PostRichDirectives {
 }
 
 #[derive(Debug, Default)]
-pub struct Directives<'src, T: IntFromStr> {
-	pub tag: Option<(T, Span)>,
+pub struct Directives<'src> {
+	pub tag: Option<(u64, Span)>,
 	pub fixed: Option<Span>,
 	pub tree: Option<(Ident<'src>, Span)>,
 	pub rich: bool,
@@ -53,7 +52,9 @@ pub fn tag_only_meta(cur: &mut Cursor) -> Option<(u16, Span)> {
 			return tag;
 		}
 		if cur.test(Int) {
-			tag = cur.try_int("item id").filter(|_| !skip).or(tag)
+			if let Some((mag, _, span)) = cur.try_int("item id", 0, u16::MAX as u64) {
+				tag = (!skip).then_some((mag as u16, span)).or(tag)
+			}
 		} else {
 			cur.try_ident();
 			cur.skip_block(Block::Paren);
@@ -77,9 +78,9 @@ fn arg_directive(
 		cur.expected("`(`");
 	}
 }
-pub fn get_metadata_tag<T: IntFromStr + Display>(
+pub fn get_metadata_tag(
 	cur: &mut Cursor, kind: &str, scope: &mut Scope,
-) -> (Metadata, Option<(T, Span)>) {
+) -> (Metadata, Option<(u16, Span)>) {
 	let mut metadata = Metadata::new();
 	let mut tag = None;
 	while let Some((dir, span)) =
@@ -87,7 +88,9 @@ pub fn get_metadata_tag<T: IntFromStr + Display>(
 	{
 		if dir == Directive::Tag {
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
-			tag = cur.int(kind).or(tag);
+			if let Some((mag, _, span)) = cur.try_int(kind, 0, u16::MAX as u64) {
+				tag = Some((mag as u16, span))
+			}
 		} else {
 			dir.invalid_place(cur, span, true);
 		}
@@ -96,8 +99,7 @@ pub fn get_metadata_tag<T: IntFromStr + Display>(
 }
 
 fn post_rich_directive(
-	cur: &mut Cursor, dirs: &mut Directives<impl IntFromStr>, directive: Directive,
-	span: Span,
+	cur: &mut Cursor, dirs: &mut Directives, directive: Directive, span: Span,
 ) {
 	dirs.rich = true;
 	match directive {
@@ -117,9 +119,9 @@ fn post_rich_directive(
 	}
 }
 
-pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
-	cur: &mut Cursor<'src, '_>, tag_kind: &str, scope: &mut Scope,
-) -> (Directives<'src, T>, Metadata) {
+pub fn collect_directives<'src>(
+	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &mut Scope,
+) -> (Directives<'src>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
 	let mut rich_marker = false;
@@ -129,7 +131,9 @@ pub fn collect_directives<'src, T: IntFromStr + Display + Default>(
 		match directive {
 			Tag => {
 				check_multiple_directive(cur, dirs.tag.is_some(), "tag", span);
-				dirs.tag = cur.int(tag_kind).or(dirs.tag);
+				if let Some((mag, _, span)) = cur.try_int(tag_kind, 0, tag_max) {
+					dirs.tag = Some((mag, span))
+				}
 			}
 			Fixed => {
 				check_multiple_directive(cur, dirs.fixed.is_some(), "`fixed`", span);
