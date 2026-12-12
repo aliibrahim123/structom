@@ -43,6 +43,7 @@ enum Place {
 	CompoundItem,
 	MapKey,
 	Optional,
+	RichRaw,
 }
 
 #[derive(Clone, Copy)]
@@ -103,7 +104,7 @@ fn resolve_leaf_type<'a>(
 				cur.error(format!("unresolved type `{}`", typeid.display(prov)), span);
 				return None;
 			};
-			if item.rich_notation().is_rich() {
+			if ctx.place != Place::RichRaw && item.rich_notation().is_rich() {
 				break LeafKind::Rich(item);
 			} else if let Some(body) = item.as_struct() {
 				match body {
@@ -135,7 +136,10 @@ fn skip_value(cur: &mut Cursor) -> Option<Value> {
 	}
 	None
 }
-fn expected(cur: &mut Cursor, expected: &str) -> Option<Value> {
+fn expected(cur: &mut Cursor, expected: &str, place: Place) -> Option<Value> {
+	if place == Place::RichRaw {
+		return None;
+	}
 	match cur.peek() {
 		Some(Token { kind: TokenKind::Dot, span }) => cur.error(
 			format!("mismatch input, expected {expected}, found a variant value"),
@@ -158,16 +162,16 @@ fn parse_none(cur: &mut Cursor) -> Option<Value> {
 	cur.try_symbol(KwNone);
 	Some(Value::None)
 }
-fn parse_bool(cur: &mut Cursor) -> Option<Value> {
+fn parse_bool(cur: &mut Cursor, place: Place) -> Option<Value> {
 	if cur.try_symbol(KwFalse) {
 		Some(Value::Bool(false))
 	} else if cur.try_symbol(KwTrue) {
 		Some(Value::Bool(true))
 	} else {
-		expected(cur, "`bool` value")
+		expected(cur, "`bool` value", place)
 	}
 }
-fn parse_int(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
+fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 	let (kind, min, max) = match type_ {
 		ItemId::U8 => ("`u8` value", 0, u8::MAX as u64),
 		ItemId::U16 => ("`u16` value", 0, u16::MAX as u64),
@@ -180,7 +184,7 @@ fn parse_int(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
 		_ => unreachable!(),
 	};
 	if !cur.test(Int) {
-		return expected(cur, kind);
+		return expected(cur, kind, place);
 	}
 	let (mag, is_neg, _) = cur.try_int(kind, min, max)?;
 	let signed = || if is_neg { mag.wrapping_neg() as i64 } else { mag as i64 };
@@ -202,7 +206,7 @@ use half::f16 as F16;
 #[cfg(not(feature = "f16"))]
 use half::f16 as F16;
 
-fn parse_float(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
+fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 	let expected_value = match type_ {
 		ItemId::F16 => "`f16` value",
 		ItemId::F32 => "`f32` value",
@@ -214,7 +218,7 @@ fn parse_float(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
 		Some((TokenKind::Int { base: IntBase::Dec, has_dash, .. }, span)) => {
 			(FloatKind::Normal, has_dash, span)
 		}
-		_ => return expected(cur, expected_value),
+		_ => return expected(cur, expected_value, place),
 	};
 	cur.skip();
 	Some(match (kind, type_) {
@@ -249,10 +253,10 @@ fn parse_float(cur: &mut Cursor, type_: ItemId) -> Option<Value> {
 		}
 	})
 }
-fn parse_str(cur: &mut Cursor) -> Option<Value> {
+fn parse_str(cur: &mut Cursor, place: Place) -> Option<Value> {
 	cur.try_str()
 		.map(|str| Value::Str(str.val.into_owned().into()))
-		.or_else(|| expected(cur, "`str` value"))
+		.or_else(|| expected(cur, "`str` value", place))
 }
 fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 	loop {
@@ -288,7 +292,8 @@ fn parse_list(
 	if cur.test(Bytes) && item_id.is(&TypeId::U8) {
 		return parse_bytes(cur);
 	} else if !cur.test(BracketOpen) {
-		return expected(cur, &format!("`list<{}>` value", item_id.display(ctx.prov)));
+		let exp = format!("`list<{}>` value", item_id.display(ctx.prov));
+		return expected(cur, &exp, ctx.place);
 	}
 
 	let start = cur.span_here();
@@ -314,7 +319,7 @@ fn parse_map(
 ) -> Option<Value> {
 	if !cur.test(BraceOpen) {
 		let (key, value) = (key_id.display(ctx.prov), value_id.display(ctx.prov));
-		return expected(cur, &format!("`map<{key}, {value}>` value"));
+		return expected(cur, &format!("`map<{key}, {value}>` value"), ctx.place);
 	}
 	let items = cur.delim_list::<_, Vec<_>>(Block::Brace, |cur| {
 		let key = parse_base(cur, key_id, Ctx { place: Place::MapKey, ..ctx });
@@ -326,25 +331,27 @@ fn parse_map(
 }
 fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Option<Value> {
 	match cur.peek().map(|token| token.kind.tag()) {
-		Some(KwTrue | KwFalse) => parse_bool(cur),
-		Some(Int) => parse_int(cur, ItemId::I64),
-		Some(Float) => parse_float(cur, ItemId::F64),
-		Some(StrTk) => parse_str(cur),
+		Some(KwTrue | KwFalse) => parse_bool(cur, ctx.place),
+		Some(Int) => parse_int(cur, ItemId::I64, ctx.place),
+		Some(Float) => parse_float(cur, ItemId::F64, ctx.place),
+		Some(StrTk) => parse_str(cur, ctx.place),
 		Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
 		Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
 		None | Some(KwNone) => parse_none(cur),
-		_ => expected(cur, "any value"),
+		_ => expected(cur, "any value", ctx.place),
 	}
 }
 fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 	match typeid.item() {
 		ItemId::NONE => parse_none(cur),
-		ItemId::BOOL => parse_bool(cur),
+		ItemId::BOOL => parse_bool(cur, ctx.place),
 		ItemId::ANY => parse_any(cur, ctx),
 		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64 | ItemId::I8)
-		| (ItemId::I16 | ItemId::I32 | ItemId::I64) => parse_int(cur, typeid.item()),
-		ItemId::F16 | ItemId::F32 | ItemId::F64 => parse_float(cur, typeid.item()),
-		ItemId::STR => parse_str(cur),
+		| (ItemId::I16 | ItemId::I32 | ItemId::I64) => parse_int(cur, typeid.item(), ctx.place),
+		ItemId::F16 | ItemId::F32 | ItemId::F64 => {
+			parse_float(cur, typeid.item(), ctx.place)
+		}
+		ItemId::STR => parse_str(cur, ctx.place),
 		ItemId::MAP => {
 			let key_id = typeid.params().get(0).unwrap_or(ANY);
 			let value_id = typeid.params().get(1).unwrap_or(ANY);
@@ -383,7 +390,8 @@ fn parse_fields(
 	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, ctx: Ctx,
 ) -> Option<Value> {
 	if !cur.test(BraceClose) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
-		return expected(cur, &format!("`{}` value", typeid.display(ctx.prov)));
+		let exp = format!("`{}` value", typeid.display(ctx.prov));
+		return expected(cur, &exp, ctx.place);
 	}
 	let mut struct_ = Struct::for_(fields);
 	let mut spec_required = 0;
@@ -462,13 +470,12 @@ fn parse_body<'a>(cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx) -> Option<Valu
 			.map(|value| Value::variant(var.tag(), value))
 		}
 		Some((typeid, LeafKind::Rich(item))) => {
-			if let Some(value) = parse_body(cur, &typeid, ctx) {
+			if let Some(value) =
+				parse_body(cur, &typeid, Ctx { place: Place::RichRaw, ..ctx })
+			{
 				Some(value)
 			} else {
-				fn resolve_rich() -> Option<Value> {
-					todo!()
-				}
-				resolve_rich()
+				parse_any(cur, ctx)
 			}
 		}
 		None => skip_value(cur),
