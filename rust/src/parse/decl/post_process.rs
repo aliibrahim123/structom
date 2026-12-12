@@ -232,7 +232,7 @@ fn resolve_unitfield(
 	cur.off = body.into();
 	let typeid = TypeId::list(unit_def_typeid(unitfield.unit_type()));
 	let units = cur
-		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, true, scope, &Void)))
+		.delim(Block::Paren, |cur| Some(parse_value(cur, &typeid, scope, &Void)))
 		.unwrap();
 	let Some(units) = units.into_list() else { return };
 	for mut def in units {

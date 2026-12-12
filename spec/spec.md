@@ -429,7 +429,7 @@ It decays to the absent case in [optional fields](#definition).
 
 ```gramex
 let none_type = "none";
-let none_value = "none";
+let none_value = "none"?;
 ```
 
 ### Binary encoding

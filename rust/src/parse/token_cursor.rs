@@ -87,6 +87,9 @@ impl<'src> Cursor<'src, '_> {
 	pub fn try_symbol(&mut self, matcher: impl Matcher<Tokens<'src>>) -> bool {
 		self.try_eat(matcher).is_some()
 	}
+	pub fn test_next(&self, matcher: impl Matcher<Tokens<'src>>, next: usize) -> bool {
+		matcher.test(self.input(), &mut (self.off + next))
+	}
 	pub fn ident(&mut self) -> Option<Ident<'src>> {
 		let span = self.eat(Ident).ok()?.span;
 		Some(Ident { val: self.src.source_of(span), span })
@@ -102,11 +105,10 @@ impl<'src> Cursor<'src, '_> {
 		matches.then(|| self.skip());
 		matches
 	}
-	pub fn str(&mut self) -> Option<Str<'src>> {
+	pub fn try_str(&mut self) -> Option<Str<'src>> {
 		let Some(&Token { kind: TokenKind::StrTk { kind, unterminated }, span }) =
 			self.peek()
 		else {
-			self.expected("a string");
 			return None;
 		};
 		self.skip();
@@ -114,6 +116,12 @@ impl<'src> Cursor<'src, '_> {
 			StrKind::Normal => Some(resolve_str_normal(self, span, unterminated)),
 			StrKind::Multiline => Some(resolve_str_multiline(self, span, unterminated)),
 		}
+	}
+	pub fn str(&mut self) -> Option<Str<'src>> {
+		self.try_str().or_else(|| {
+			self.expected("a string");
+			None
+		})
 	}
 	pub fn enter_str<'cur>(&'cur mut self, str: &'cur Str) -> StrCursor<'cur, 'cur> {
 		let Self { src, errors, .. } = self;

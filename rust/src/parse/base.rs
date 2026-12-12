@@ -135,7 +135,7 @@ fn try_metadata(
 		}
 		let items: ThinVec<_> = cur
 			.try_delim_list(Block::Paren, |cur| {
-				Some(parse_value(cur, &TypeId::ANY, true, scope, &Void))
+				Some(parse_value(cur, &TypeId::ANY, scope, &Void))
 			})
 			.unwrap_or_default();
 		_ = metadata.add(ident.val, items);

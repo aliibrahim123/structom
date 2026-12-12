@@ -54,7 +54,7 @@ fn parse_import<'src>(
 		}
 
 		let meta = cur.test(BraceOpen).then(|| {
-			parse_value(cur, &TypeId::map(TypeId::ANY, TypeId::ANY), true, scope, &Void)
+			parse_value(cur, &TypeId::map(TypeId::ANY, TypeId::ANY), scope, &Void)
 		});
 		Some(Import { path, ns, items, meta })
 	})

@@ -4,11 +4,11 @@ use core::{
 	num::NonZeroU16,
 };
 
-use alloc_crate::{borrow::Cow, vec::Vec};
+use alloc_crate::{borrow::Cow, prelude::v1::format, vec::Vec};
 use thin_vec::ThinVec;
 
 use crate::{
-	decl::{DeclNs, DeclProv, items::ItemId, rich::Metadata},
+	decl::{DeclNs, DeclProv, items::ItemId, private::private_file, rich::Metadata},
 	profile::Profile,
 };
 
@@ -158,7 +158,7 @@ impl Display for TypeIdDisplay<'_> {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		let Self { typeid, provider } = self;
 		if typeid.is_builtin() {
-			f.write_str(builtin_name(typeid.item()))?;
+			f.write_str(&builtin_name(typeid.item()))?;
 		} else if typeid.ns() == DeclNs::GENERIC_PARAMS {
 			write!(f, "GENERIC_PARAM_{:04x}", typeid.item().0)?;
 		} else if let Some(file) = provider.get_file(typeid.ns()) {
@@ -228,34 +228,39 @@ pub(crate) mod raw {
 	pub const COLOR: u16 = 0x85;
 }
 
-fn builtin_name(id: ItemId) -> &'static str {
+fn builtin_name(id: ItemId) -> Cow<'static, str> {
 	match id {
-		ItemId::NONE => "none",
-		ItemId::ANY => "any",
-		ItemId::BOOL => "bool",
-		ItemId::FAR => "far",
-		ItemId::U8 => "u8",
-		ItemId::U16 => "u16",
-		ItemId::U32 => "u32",
-		ItemId::U64 => "u64",
-		ItemId::I8 => "i8",
-		ItemId::I16 => "i16",
-		ItemId::I32 => "i32",
-		ItemId::I64 => "i64",
-		ItemId::F32 => "f32",
-		ItemId::F64 => "f64",
-		ItemId::F16 => "f16",
-		ItemId::ARR => "arr",
-		ItemId::LIST => "list",
-		ItemId::MAP => "map",
-		ItemId::STR => "str",
-		ItemId::INST => "inst",
-		ItemId::DUR => "dur",
-		ItemId::BINT => "bint",
-		ItemId::DEC => "dec",
-		ItemId::UUID => "uuid",
-		ItemId::COLOR => "color",
-		_ => unreachable!(),
+		ItemId::NONE => Cow::Borrowed("none"),
+		ItemId::ANY => Cow::Borrowed("any"),
+		ItemId::BOOL => Cow::Borrowed("bool"),
+		ItemId::FAR => Cow::Borrowed("far"),
+		ItemId::U8 => Cow::Borrowed("u8"),
+		ItemId::U16 => Cow::Borrowed("u16"),
+		ItemId::U32 => Cow::Borrowed("u32"),
+		ItemId::U64 => Cow::Borrowed("u64"),
+		ItemId::I8 => Cow::Borrowed("i8"),
+		ItemId::I16 => Cow::Borrowed("i16"),
+		ItemId::I32 => Cow::Borrowed("i32"),
+		ItemId::I64 => Cow::Borrowed("i64"),
+		ItemId::F32 => Cow::Borrowed("f32"),
+		ItemId::F64 => Cow::Borrowed("f64"),
+		ItemId::F16 => Cow::Borrowed("f16"),
+		ItemId::ARR => Cow::Borrowed("arr"),
+		ItemId::LIST => Cow::Borrowed("list"),
+		ItemId::MAP => Cow::Borrowed("map"),
+		ItemId::STR => Cow::Borrowed("str"),
+		ItemId::INST => Cow::Borrowed("inst"),
+		ItemId::DUR => Cow::Borrowed("dur"),
+		ItemId::BINT => Cow::Borrowed("bint"),
+		ItemId::DEC => Cow::Borrowed("dec"),
+		ItemId::UUID => Cow::Borrowed("uuid"),
+		ItemId::COLOR => Cow::Borrowed("color"),
+		_ if id.0 >= 0xf000
+			&& let Some(item) = private_file().item_by_id(id) =>
+		{
+			Cow::Owned(format!("\"@structom/private\".{}", item.name()))
+		}
+		_ => Cow::Owned(format!("unknown_builtin_{:04x}", id.0)),
 	}
 }
 
