@@ -109,7 +109,7 @@ pub fn skip_metadata(cur: &mut Cursor) {
 	}
 }
 fn try_metadata(
-	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &mut Scope,
+	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &Scope,
 ) {
 	loop {
 		let start = cur.off;
@@ -181,7 +181,7 @@ pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, S
 }
 
 pub fn meta_loop(
-	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &mut Scope,
+	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &Scope,
 ) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
@@ -194,7 +194,7 @@ pub fn meta_loop(
 	}
 }
 
-pub fn directiveless_meta(cur: &mut Cursor, scope: &mut Scope) -> Metadata {
+pub fn directiveless_meta(cur: &mut Cursor, scope: &Scope) -> Metadata {
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
 		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
@@ -221,14 +221,10 @@ pub fn skip_meta(cur: &mut Cursor) {
 }
 
 macro_rules! head_type {
-	($csrc:lifetime, $psrc:lifetime) => { &mut impl FnMut(
-		&mut Cursor<$csrc, '_>, &mut Scope<'psrc>
-	) -> ControlFlow<TypeId, Metadata> };
+	() => { &mut impl FnMut(&mut Cursor, &Scope) -> ControlFlow<TypeId, Metadata> };
 }
 
-fn parse_arr_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, head: head_type!('csrc, 'psrc),
-) -> TypeId {
+fn parse_arr_typespec(cur: &mut Cursor, scope: &Scope, head: head_type!()) -> TypeId {
 	let typeid = cur.delim(Block::Angle, |cur| {
 		let (item, _) = parse_typespec(cur, scope, false, head)?;
 		cur.eat(Comma).ok()?;
@@ -237,22 +233,20 @@ fn parse_arr_typespec<'csrc, 'psrc>(
 	});
 	typeid.unwrap_or(TypeId::ANY)
 }
-fn resolve_top(name: &str, scope: &mut Scope) -> Option<(TypeId, u16)> {
+fn resolve_top(name: &str, scope: &Scope) -> Option<(TypeId, u16)> {
 	if let Some(&(ns, item, params)) = scope.top.get(name) {
 		return Some((TypeId::new_unchecked(ns, item), params));
 	}
 	for file in &scope.unnamespaced {
 		if let Some(item) = file.item_by_name(name) {
 			let params = item.generic_params().len() as u16;
-			scope.top.insert(name.into(), (file.ns, item.id, params));
 			return Some((TypeId::new_unchecked(file.ns, item.id), params));
 		}
 	}
 	scope.unresolved.contains_key(name).then(|| (TypeId::ANY, 0))
 }
-fn resolve_primary<'csrc, 'psrc>(
-	primary: &Ident, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>,
-	head: head_type!('csrc, 'psrc),
+fn resolve_primary(
+	primary: &Ident, cur: &mut Cursor, scope: &Scope, head: head_type!(),
 ) -> ControlFlow<TypeId, (TypeId, u16)> {
 	if *primary == "arr" {
 		return Break(parse_arr_typespec(cur, scope, head));
@@ -273,7 +267,7 @@ fn resolve_primary<'csrc, 'psrc>(
 	}
 }
 fn resolve_prim_dot_sec(
-	primary: &Ident, cur: &mut Cursor, scope: &mut Scope, in_value: bool,
+	primary: &Ident, cur: &mut Cursor, scope: &Scope, in_value: bool,
 ) -> ControlFlow<TypeId, (TypeId, u16)> {
 	let Some(secondary) = cur.try_ident() else {
 		return Break(TypeId::ANY);
@@ -310,9 +304,8 @@ pub fn skip_typeid(cur: &mut Cursor) -> bool {
 	cur.skip_block(Block::Angle);
 	skiped
 }
-fn parse_typepec_generic<'csrc, 'psrc>(
-	params: u16, cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, start: Span,
-	head: head_type!('csrc, 'psrc),
+fn parse_typepec_generic(
+	params: u16, cur: &mut Cursor, scope: &Scope, start: Span, head: head_type!(),
 ) -> ThinVec<TypeId> {
 	let mut list: ThinVec<_> = cur
 		.try_delim_list(Block::Angle, |cur| {
@@ -334,9 +327,8 @@ fn parse_typepec_generic<'csrc, 'psrc>(
 	list
 }
 
-pub fn try_parse_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, in_value: bool,
-	head: head_type!('csrc, 'psrc),
+pub fn try_parse_typespec(
+	cur: &mut Cursor, scope: &Scope, in_value: bool, head: head_type!(),
 ) -> Option<(TypeId, Span)> {
 	let metadata = match head(cur, scope) {
 		Break(typeid) => return Some((typeid, Span::EMPTY)),
@@ -370,9 +362,8 @@ pub fn try_parse_typespec<'csrc, 'psrc>(
 	Some((typeid, start.join(cur.prev().span)))
 }
 
-pub fn parse_typespec<'csrc, 'psrc>(
-	cur: &mut Cursor<'csrc, '_>, scope: &mut Scope<'psrc>, in_value: bool,
-	head: head_type!('csrc, 'psrc),
+pub fn parse_typespec(
+	cur: &mut Cursor, scope: &Scope, in_value: bool, head: head_type!(),
 ) -> Option<(TypeId, Span)> {
 	let res = try_parse_typespec(cur, scope, in_value, head);
 	if res.is_none() {

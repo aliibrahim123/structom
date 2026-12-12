@@ -48,9 +48,9 @@ fn skip_typeid(cur: &mut Cursor) -> TypeId {
 	TypeId::ANY
 }
 
-fn parse_field<'src>(
-	cur: &mut Cursor<'src, '_>, fields: &mut Fields, parent: Option<&Ident>,
-	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context<'src, '_, '_>,
+fn parse_field(
+	cur: &mut Cursor, fields: &mut Fields, parent: Option<&Ident>,
+	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context,
 ) -> Option<()> {
 	let (metadata, id) = get_metadata_tag(cur, "field id", ctx.scope);
 
@@ -118,9 +118,9 @@ fn check_fields(
 		);
 	}
 }
-fn parse_fields<'src>(
-	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
+fn parse_fields(
+	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
+	ctx: &mut Context, parent: Option<&Ident>,
 ) -> (Body, Vec<FieldDefault>) {
 	let mut fields = Fields::new(fixed.is_some());
 	let mut defaults = Vec::new();
@@ -132,9 +132,9 @@ fn parse_fields<'src>(
 
 	(Body::Fields(fields), defaults)
 }
-pub fn parse_body<'src>(
-	cur: &mut Cursor<'src, '_>, fixed: Option<Span>, tree: Option<(Ident, Span)>,
-	ctx: &mut Context<'src, '_, '_>, parent: Option<&Ident>,
+pub fn parse_body(
+	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
+	ctx: &mut Context, parent: Option<&Ident>,
 ) -> Option<(Body, Vec<FieldDefault>)> {
 	if let Some(inner) = cur.try_delim(Block::Paren, |cur| Some(parse_typespec(cur, ctx)))
 	{
@@ -163,9 +163,9 @@ fn var_tag_out_range(cur: &mut Cursor, tag: Option<(u64, Span)>, tag_type: TagTy
 	)
 }
 
-fn parse_variant<'src>(
-	cur: &mut Cursor<'src, '_>, union: &mut Union, vars_procs: &mut Vec<VarPostProc>,
-	ctx: &mut Context<'src, '_, '_>,
+fn parse_variant(
+	cur: &mut Cursor, union: &mut Union, vars_procs: &mut Vec<VarPostProc>,
+	ctx: &mut Context,
 ) -> Option<()> {
 	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
 		collect_directives(cur, "variant tag", u32::MAX as u64, ctx.scope);
@@ -220,8 +220,8 @@ fn parse_tag_type(cur: &mut Cursor) -> TagType {
 	.unwrap_or(TagType::Auto)
 }
 
-pub fn parse_union_body<'src>(
-	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
+pub fn parse_union_body(
+	cur: &mut Cursor, ctx: &mut Context,
 ) -> (Union, Vec<VarPostProc>) {
 	let tag_type = parse_tag_type(cur);
 
@@ -233,9 +233,9 @@ pub fn parse_union_body<'src>(
 	(union, vars_procs)
 }
 
-pub fn parse_item_body<'src>(
-	cur: &mut Cursor<'src, '_>, kind: ItemKind, name: &Ident<'src>, fixed: Option<Span>,
-	tree: Option<(Ident<'src>, Span)>, ctx: &mut Context<'src, '_, '_>,
+pub fn parse_item_body(
+	cur: &mut Cursor, kind: ItemKind, name: &Ident, fixed: Option<Span>,
+	tree: Option<(Ident, Span)>, ctx: &mut Context,
 ) -> (Item, Vec<FieldDefault>, Vec<VarPostProc>) {
 	if kind == ItemKind::Struct {
 		let (body, fields_defaults) = parse_body(cur, fixed, tree, ctx, Some(name))

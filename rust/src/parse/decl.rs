@@ -39,19 +39,20 @@ mod body;
 mod directives;
 mod post_process;
 
-struct Context<'src, 'other, 'prov> {
+struct Context<'other, 'prov> {
 	file: &'other mut DeclFileBuilder,
 	post_process: &'other mut Vec<PostProcess>,
 	prov: &'prov dyn DeclProv,
-	scope: &'other mut Scope<'src>,
+	scope: &'other Scope<'other>,
 	inner_def_top: &'other mut u16,
 }
 
 #[derive(Debug)]
-struct ItemLoc {
+struct ItemLoc<'src> {
 	id: ItemId,
 	kind: ItemKind,
 	start: usize,
+	generic_params: Vec<&'src str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +96,9 @@ fn skip_item_body(cur: &mut Cursor, kind: ItemKind) {
 		cur.skip_block(Block::Brace);
 	}
 }
-fn discover_item(
-	cur: &mut Cursor, locations: &mut Vec<ItemLoc>, all_file: bool, ctx: &mut Context,
+fn discover_item<'src>(
+	cur: &mut Cursor<'src, '_>, locations: &mut Vec<ItemLoc<'src>>, all_file: bool,
+	file: &mut DeclFileBuilder, scope: &mut Scope,
 ) -> ControlFlow<()> {
 	let start = cur.off;
 	let tag = tag_only_meta(cur);
@@ -125,8 +127,8 @@ fn discover_item(
 		return Continue(());
 	}
 
-	if let Ok(id) = reserve_item(&name, tag, generic_params, cur, ctx) {
-		locations.push(ItemLoc { id, start, kind });
+	if let Ok(id) = reserve_item(&name, tag, &generic_params, cur, file, scope) {
+		locations.push(ItemLoc { id, start, kind, generic_params });
 	}
 	Continue(())
 }
@@ -158,11 +160,9 @@ fn report_assign_err(
 }
 
 fn reserve_item(
-	name: &Ident, id: Option<(u16, Span)>, generic_params: Vec<&str>, cur: &mut Cursor,
-	ctx: &mut Context,
+	name: &Ident, id: Option<(u16, Span)>, generic_params: &[&str], cur: &mut Cursor,
+	file: &mut DeclFileBuilder, scope: &mut Scope,
 ) -> Result<ItemId, ()> {
-	let Context { file, scope, .. } = ctx;
-
 	if scope.top.get(name.val).is_some_and(|res| res.0 != file.ns()) {
 		cur.error(
 			format!("local item \"{name}\" conflict with an imported item"),
@@ -174,7 +174,7 @@ fn reserve_item(
 	}
 
 	let generic_params_len = generic_params.len() as u16;
-	file.reserve(Some(name.val), id.map(|(tag, _)| tag), generic_params)
+	file.reserve(Some(name.val), id.map(|(tag, _)| tag), generic_params.iter().copied())
 		.inspect(|id| {
 			if name.val != "_" {
 				scope.top.insert(name.val.into(), (file.ns(), *id, generic_params_len));
@@ -208,10 +208,10 @@ fn reserve_inner_item(
 		.map_err(|err| report_assign_err(err, cur, "items", name, id_dir, None))
 }
 
-fn parse_inner_def_item<'src>(
-	cur: &mut Cursor<'src, '_>, mut ctx: Context<'src, '_, '_>,
+fn parse_inner_def_item(
+	cur: &mut Cursor, ctx: &mut Context,
 ) -> ControlFlow<TypeId, Metadata> {
-	let (item, id) = match parse_item(cur, &mut ctx, |cur, id, ctx| {
+	let (item, id) = match parse_item(cur, ctx, |cur, id, ctx| {
 		let kind = parse_item_kw(cur)?;
 		let name = cur.try_ident().unwrap_or_default();
 		let Ok(id) = reserve_inner_item(&name, id, cur, ctx) else {
@@ -230,12 +230,8 @@ fn parse_inner_def_item<'src>(
 	Break(TypeId::with_params_unchecked(ctx.file.ns(), id, params))
 }
 
-fn parse_typespec<'src>(
-	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
-) -> TypeId {
-	let Context { file, post_process, scope, inner_def_top, prov } = ctx;
-	base::parse_typespec(cur, scope, false, &mut |cur, scope| {
-		let ctx = Context { file, post_process, scope, inner_def_top, prov: *prov };
+fn parse_typespec(cur: &mut Cursor, ctx: &mut Context) -> TypeId {
+	base::parse_typespec(cur, ctx.scope, false, &mut |cur, _| {
 		parse_inner_def_item(cur, ctx)
 	})
 	.map_or(TypeId::ANY, |(typeid, _)| typeid)
@@ -244,14 +240,13 @@ fn parse_typespec<'src>(
 macro_rules! item_head {
     ($src:lifetime) => {
     	impl FnMut(
-    		&mut Cursor<$src, '_>, Option<(u16, Span)>, &mut Context<$src, '_, '_>,
+    		&mut Cursor<$src, '_>, Option<(u16, Span)>, &mut Context,
     	) -> ControlFlow<(), (ItemKind, Ident<$src>, ItemId)>
     };
 }
 
 fn parse_item<'src>(
-	cur: &mut Cursor<'src, '_>, ctx: &mut Context<'src, '_, '_>,
-	mut head: item_head!('src),
+	cur: &mut Cursor<'src, '_>, ctx: &mut Context, mut head: item_head!('src),
 ) -> ControlFlow<Metadata, (Item, ItemId)> {
 	let start = cur.off;
 	let (Directives { tag: id, fixed, tree, rich, default, post_rich }, metadata) =
@@ -282,19 +277,17 @@ fn parse_item<'src>(
 }
 
 fn parse_root_level_item<'src>(
-	cur: &mut Cursor<'src, '_>, loc: ItemLoc, ctx: &mut Context<'src, '_, '_>,
+	cur: &mut Cursor<'src, '_>, loc: ItemLoc<'src>, ctx: &mut Context,
 ) {
-	let ItemLoc { id, start, kind } = loc;
+	let ItemLoc { id, start, kind, generic_params } = loc;
 	cur.off = start;
 	let Continue((item, _)) = parse_item(cur, ctx, |cur, _, ctx| {
 		cur.skip();
 		let name = cur.try_ident().unwrap_or_default();
-		ctx.scope.generics = parse_generic_params(cur, false);
 		Continue((kind, name, id))
 	}) else {
 		unreachable!()
 	};
-	ctx.scope.generics = Vec::new();
 	ctx.file.define_reserved(id, item).unwrap();
 }
 
@@ -303,12 +296,9 @@ pub fn parse_decl<'src>(
 	scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) {
 	let mut locations = Vec::new();
-	let mut post_process = &mut Vec::new();
-	let mut ctx =
-		Context { file, post_process, scope, prov, inner_def_top: &mut u16::MAX };
 
 	loop {
-		match discover_item(cur, &mut locations, all_file, &mut ctx) {
+		match discover_item(cur, &mut locations, all_file, file, scope) {
 			Continue(_) => {}
 			Break(()) if all_file && !cur.is_end() => {
 				cur.expected("item definition");
@@ -318,9 +308,14 @@ pub fn parse_decl<'src>(
 		}
 	}
 
-	for loc in locations {
+	let post_process = &mut Vec::new();
+	for mut loc in locations {
+		scope.generics = core::mem::take(&mut loc.generic_params);
+		let mut ctx =
+			Context { file, post_process, scope, prov, inner_def_top: &mut u16::MAX };
 		parse_root_level_item(cur, loc, &mut ctx);
 	}
+	scope.generics = Vec::new();
 	let end = cur.off;
 
 	#[cfg(any(feature = "rich-bitfield", feature = "rich-unitfield"))]

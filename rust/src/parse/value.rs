@@ -3,11 +3,7 @@ use core::{
 	str::FromStr,
 };
 
-use alloc_crate::{
-	borrow::{Cow, ToOwned},
-	format,
-	vec::Vec,
-};
+use alloc_crate::{borrow::Cow, format, vec::Vec};
 use gramex::str::hex;
 
 use crate::{
@@ -30,35 +26,30 @@ use crate::{
 };
 
 pub fn parse_value(
-	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
+	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, prov: &dyn DeclProv,
 ) -> Value {
-	parse_no_comment(cur, typeid, scope, prov).unwrap_or_default()
+	parse_base(cur, typeid, Ctx { scope, prov, place: Place::Normal }).unwrap_or_default()
 }
 pub fn parse_value_local(
-	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, file: &DeclFileBuilder,
+	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, file: &DeclFileBuilder,
 	prov: &dyn DeclProv,
 ) -> Value {
-	parse_no_comment(cur, typeid, scope, &LocalScope::new_build(file, prov))
-		.unwrap_or_default()
+	parse_value(cur, typeid, scope, &LocalScope::new_build(file, prov))
 }
 
-struct Ctx<'a, 'src> {
-	scope: &'a mut Scope<'src>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+	Normal,
+	CompoundItem,
+	MapKey,
+	Optional,
+}
+
+#[derive(Clone, Copy)]
+struct Ctx<'a> {
+	scope: &'a Scope<'a>,
 	prov: &'a dyn DeclProv,
-	unit_comment: bool,
-	none: bool,
-}
-
-fn parse_no_comment(
-	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
-) -> Option<Value> {
-	match parse_base(cur, typeid, scope, prov) {
-		Continue(value) => value,
-		Break(()) => {
-			cur.expected("a value");
-			skip_value(cur)
-		}
-	}
+	place: Place,
 }
 
 #[derive(Debug)]
@@ -70,20 +61,21 @@ enum LeafKind<'a> {
 	Rich(&'a Item),
 }
 
-fn parse_typespec<'a>(cur: &mut Cursor, scope: &mut Scope) -> Option<(TypeId, Span)> {
+fn parse_typespec<'a>(cur: &mut Cursor, scope: &Scope) -> Option<(TypeId, Span)> {
 	try_parse_typespec(cur, scope, true, &mut |_, _| Continue(Metadata::new()))
 }
 
 const ANY: &TypeId = &TypeId::ANY;
 
 fn resolve_leaf_type<'a>(
-	cur: &mut Cursor, typeid: &'a TypeId, scope: &mut Scope, prov: &'a dyn DeclProv,
+	cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx<'a>,
 ) -> Option<(Cow<'a, TypeId>, LeafKind<'a>)> {
+	let prov = ctx.prov;
 	let mut typeid = Cow::<'a, _>::Borrowed(typeid);
 	let leaf_type = loop {
 		let span = cur.span_here();
 		if *typeid == TypeId::ANY {
-			if let Some((new, _)) = parse_typespec(cur, scope) {
+			if let Some((new, _)) = parse_typespec(cur, ctx.scope) {
 				typeid = Cow::Owned(new);
 			} else {
 				return None;
@@ -291,18 +283,17 @@ fn parse_bytes(cur: &mut Cursor) -> Option<Value> {
 	Some(Value::Bytes(bytes))
 }
 fn parse_list(
-	cur: &mut Cursor, item_id: &TypeId, len: Option<u16>, scope: &mut Scope,
-	prov: &dyn DeclProv,
+	cur: &mut Cursor, item_id: &TypeId, len: Option<u16>, ctx: Ctx,
 ) -> Option<Value> {
 	if cur.test(Bytes) && item_id.is(&TypeId::U8) {
 		return parse_bytes(cur);
 	} else if !cur.test(BracketOpen) {
-		return expected(cur, &format!("`list<{}>` value", item_id.display(prov)));
+		return expected(cur, &format!("`list<{}>` value", item_id.display(ctx.prov)));
 	}
 
 	let start = cur.span_here();
 	let mut items = cur.delim_list::<_, Vec<_>>(Block::Bracket, |cur| {
-		parse_base(cur, item_id, scope, prov).continue_value().flatten()
+		parse_base(cur, item_id, Ctx { place: Place::CompoundItem, ..ctx })
 	});
 	match len {
 		Some(len) => {
@@ -319,49 +310,37 @@ fn parse_list(
 	}
 }
 fn parse_map(
-	cur: &mut Cursor, key_id: &TypeId, value_id: &TypeId, scope: &mut Scope,
-	prov: &dyn DeclProv,
+	cur: &mut Cursor, key_id: &TypeId, value_id: &TypeId, ctx: Ctx,
 ) -> Option<Value> {
 	if !cur.test(BraceOpen) {
-		let key = key_id.display(prov);
-		return expected(cur, &format!("`map<{key}, {}>` value", value_id.display(prov)));
+		let (key, value) = (key_id.display(ctx.prov), value_id.display(ctx.prov));
+		return expected(cur, &format!("`map<{key}, {value}>` value"));
 	}
 	let items = cur.delim_list::<_, Vec<_>>(Block::Brace, |cur| {
-		let start = cur.off;
-		let key = if cur.test(Ident) && cur.test_next(Equal, 1) {
-			Some(Value::Str(cur.try_ident().unwrap().val.into()))
-		} else if let Continue(value) = parse_base(cur, key_id, scope, prov)
-			&& start != cur.off
-		{
-			value
-		} else {
-			return None;
-		};
+		let key = parse_base(cur, key_id, Ctx { place: Place::MapKey, ..ctx });
 		_ = cur.eat(Equal);
-		let value = parse_no_comment(cur, value_id, scope, prov);
+		let value = parse_base(cur, value_id, Ctx { place: Place::Normal, ..ctx });
 		key.zip(value)
 	});
 	Some(Value::Map(items.into_iter().collect()))
 }
-fn parse_any(cur: &mut Cursor, scope: &mut Scope, prov: &dyn DeclProv) -> Option<Value> {
+fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Option<Value> {
 	match cur.peek().map(|token| token.kind.tag()) {
 		Some(KwTrue | KwFalse) => parse_bool(cur),
 		Some(Int) => parse_int(cur, ItemId::I64),
 		Some(Float) => parse_float(cur, ItemId::F64),
 		Some(StrTk) => parse_str(cur),
-		Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, scope, prov),
-		Some(BraceOpen) => parse_map(cur, ANY, ANY, scope, prov),
+		Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
+		Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
 		None | Some(KwNone) => parse_none(cur),
 		_ => expected(cur, "any value"),
 	}
 }
-fn parse_builtin(
-	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
-) -> Option<Value> {
+fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 	match typeid.item() {
 		ItemId::NONE => parse_none(cur),
 		ItemId::BOOL => parse_bool(cur),
-		ItemId::ANY => parse_any(cur, scope, prov),
+		ItemId::ANY => parse_any(cur, ctx),
 		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64 | ItemId::I8)
 		| (ItemId::I16 | ItemId::I32 | ItemId::I64) => parse_int(cur, typeid.item()),
 		ItemId::F16 | ItemId::F32 | ItemId::F64 => parse_float(cur, typeid.item()),
@@ -369,15 +348,15 @@ fn parse_builtin(
 		ItemId::MAP => {
 			let key_id = typeid.params().get(0).unwrap_or(ANY);
 			let value_id = typeid.params().get(1).unwrap_or(ANY);
-			parse_map(cur, key_id, value_id, scope, prov)
+			parse_map(cur, key_id, value_id, ctx)
 		}
 		ItemId::LIST => {
 			let item = typeid.params().get(1).unwrap_or(ANY);
-			parse_list(cur, item, None, scope, prov)
+			parse_list(cur, item, None, ctx)
 		}
 		ItemId::ARR => {
 			let (item, len) = typeid.arr_param().unwrap_or((ANY, 0));
-			parse_list(cur, item, Some(len), scope, prov)
+			parse_list(cur, item, Some(len), ctx)
 		}
 		ItemId::INST => todo!(),
 		ItemId::DUR => todo!(),
@@ -401,31 +380,35 @@ fn add_field(
 	}
 }
 fn parse_fields(
-	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, scope: &mut Scope,
-	prov: &dyn DeclProv,
+	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, ctx: Ctx,
 ) -> Option<Value> {
 	if !cur.test(BraceClose) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
-		return expected(cur, &format!("`{}` value", typeid.display(prov)));
+		return expected(cur, &format!("`{}` value", typeid.display(ctx.prov)));
 	}
 	let mut struct_ = Struct::for_(fields);
 	let mut spec_required = 0;
 	let start = cur.span_here();
 
 	cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
+		if cur.try_symbol(UnitComment) {
+			cur.try_ident();
+			cur.try_symbol(Equal);
+			skip_value(cur);
+			return Some(());
+		}
 		let Some(name) = cur.ident() else { return None };
 		let Some(field) = fields.field_by_name(name.val) else {
 			let msg = format!(
 				"struct `{}` doesnt contains \"{name}\" field",
-				typeid.display(prov)
+				typeid.display(ctx.prov)
 			);
 			cur.error(msg, name.span);
 			return None;
 		};
-		if let Some(value) = if field.is_optional() && cur.try_symbol(KwNone) {
-			Some(Value::None)
-		} else {
-			parse_no_comment(cur, field.typeid(), scope, prov)
-		} {
+
+		_ = cur.eat(Equal);
+		let place = if field.is_optional() { Place::Optional } else { Place::Normal };
+		if let Some(value) = parse_base(cur, field.typeid(), Ctx { place, ..ctx }) {
 			add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
 		}
 		Some(())
@@ -436,8 +419,7 @@ fn parse_fields(
 	{
 		let params = children.typeid().params();
 		let start = cur.span_here();
-		let list =
-			parse_list(cur, &params[0], params.get(0).map(|t| t.item().0), scope, prov);
+		let list = parse_list(cur, &params[0], params.get(0).map(|t| t.item().0), ctx);
 		let span = start.join(cur.prev().span);
 		add_field(cur, &mut struct_, children, list.unwrap(), span, &mut spec_required);
 	}
@@ -452,14 +434,12 @@ fn parse_fields(
 	Some(Value::Struct(struct_))
 }
 
-fn parse_body<'a>(
-	cur: &mut Cursor, typeid: &'a TypeId, scope: &mut Scope, prov: &'a dyn DeclProv,
-) -> Option<Value> {
-	match resolve_leaf_type(cur, typeid, scope, prov) {
+fn parse_body<'a>(cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx) -> Option<Value> {
+	match resolve_leaf_type(cur, typeid, ctx) {
 		Some((_, LeafKind::None)) => Some(Value::None),
-		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid, scope, prov),
+		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid, ctx),
 		Some((typeid, LeafKind::Fields(fields))) => {
-			parse_fields(cur, &typeid, fields, scope, prov)
+			parse_fields(cur, &typeid, fields, ctx)
 		}
 		Some((typeid, LeafKind::Union(union))) => {
 			_ = cur.eat(Dot);
@@ -467,24 +447,22 @@ fn parse_body<'a>(
 			let Some(var) = union.variant_by_name(name.val) else {
 				let msg = format!(
 					"union `{}` doesnt contains \"{name}\" variant`",
-					typeid.display(prov)
+					typeid.display(ctx.prov)
 				);
 				cur.error(msg, name.span);
 				return skip_value(cur);
 			};
 			match var.body() {
 				Some(Body::Tagged(inner)) => {
-					parse_body(cur, &inner.resolve_params(typeid.params()), scope, prov)
+					parse_body(cur, &inner.resolve_params(typeid.params()), ctx)
 				}
-				Some(Body::Fields(fields)) => {
-					parse_fields(cur, &typeid, fields, scope, prov)
-				}
+				Some(Body::Fields(fields)) => parse_fields(cur, &typeid, fields, ctx),
 				None => Some(Value::None),
 			}
 			.map(|value| Value::variant(var.tag(), value))
 		}
 		Some((typeid, LeafKind::Rich(item))) => {
-			if let Some(value) = parse_body(cur, &typeid, scope, prov) {
+			if let Some(value) = parse_body(cur, &typeid, ctx) {
 				Some(value)
 			} else {
 				fn resolve_rich() -> Option<Value> {
@@ -497,24 +475,41 @@ fn parse_body<'a>(
 	}
 }
 
-fn parse_base(
-	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
-) -> ControlFlow<(), Option<Value>> {
-	let metadata = directiveless_meta(cur, scope);
+fn parse_base(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
+	let metadata = directiveless_meta(cur, ctx.scope);
 	if cur.test(UnitComment) {
-		return Break(());
+		if matches!(ctx.place, Place::CompoundItem | Place::MapKey) {
+			cur.skip_until(|cur| {
+				(cur.test(Comma) || cur.test(Equal))
+					|| cur.peek().is_some_and(|token| token.is_block_closer())
+			});
+		} else {
+			cur.expected("a value");
+			cur.skip();
+			skip_value(cur);
+		}
+		return None;
+	}
+
+	if (ctx.place == Place::MapKey && cur.test_next(Equal, 1))
+		&& let Some(key) = cur.try_ident()
+	{
+		return Some(Value::Str(key.val.into()));
+	}
+	if ctx.place == Place::Optional && cur.try_symbol(KwNone) {
+		return Some(Value::None);
 	}
 
 	let specified =
-		try_parse_typespec(cur, scope, true, &mut |_, _| Continue(Metadata::new()));
+		try_parse_typespec(cur, ctx.scope, true, &mut |_, _| Continue(Metadata::new()));
 	let (typeid, ignore) = specified.as_ref().map_or((typeid, false), |(spec, span)| {
 		if !spec.is(typeid) {
-			let exp = typeid.display(prov);
-			cur.error(format!("expected `{exp}`, got `{}`", spec.display(prov)), *span);
+			let (exp, got) = (typeid.display(ctx.prov), spec.display(ctx.prov));
+			cur.error(format!("expected `{exp}`, got `{got}`"), *span);
 			(spec, true)
 		} else {
 			(spec, false)
 		}
 	});
-	Continue(parse_body(cur, typeid, scope, prov).filter(|_| !ignore))
+	parse_body(cur, typeid, ctx).filter(|_| !ignore)
 }

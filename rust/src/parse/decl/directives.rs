@@ -79,7 +79,7 @@ fn arg_directive(
 	}
 }
 pub fn get_metadata_tag(
-	cur: &mut Cursor, kind: &str, scope: &mut Scope,
+	cur: &mut Cursor, kind: &str, scope: &Scope,
 ) -> (Metadata, Option<(u16, Span)>) {
 	let mut metadata = Metadata::new();
 	let mut tag = None;
@@ -120,7 +120,7 @@ fn post_rich_directive(
 }
 
 pub fn collect_directives<'src>(
-	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &mut Scope,
+	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &Scope,
 ) -> (Directives<'src>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
