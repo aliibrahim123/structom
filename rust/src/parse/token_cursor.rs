@@ -76,6 +76,13 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 		});
 		self.errors.push(err);
 	}
+	fn skip(&mut self) {
+		if let Some(block) = self.peek().and_then(|token| token.is_block_opener()) {
+			self.skip_block(block);
+		} else {
+			self.off += 1;
+		}
+	}
 }
 impl<'src> Cursor<'src, '_> {
 	pub fn prev(&self) -> Token {
@@ -174,11 +181,7 @@ impl<'src> Cursor<'src, '_> {
 	}
 	pub fn skip_until(&mut self, fun: impl Fn(&mut Self) -> bool) {
 		while !fun(self) && !self.is_end() {
-			if let Some(block) = self.peek().and_then(|token| token.is_block_opener()) {
-				self.skip_block(block);
-			} else {
-				self.skip();
-			}
+			self.skip();
 		}
 	}
 	pub fn delim_list<T, V: VecLike<T> + Default>(

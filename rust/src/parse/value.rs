@@ -1,5 +1,5 @@
 use core::{
-	ops::ControlFlow::{Break, Continue},
+	ops::ControlFlow::{self, Break, Continue},
 	str::FromStr,
 };
 
@@ -13,7 +13,7 @@ use gramex::str::hex;
 use crate::{
 	decl::{
 		DeclProv,
-		items::{Body, DeclFileBuilder, Fields, Item, ItemId, TypeId, Union},
+		items::{Body, DeclFileBuilder, Field, Fields, Item, ItemId, TypeId, Union},
 		private::private_file,
 		provider::LocalScope,
 		rich::Metadata,
@@ -24,21 +24,41 @@ use crate::{
 		head::Scope,
 		str_cursor::Cursor as StrCursor,
 		token_cursor::*,
-		tokens::{Block, FloatKind, IntBase, Token, TokenKind, TokenTag},
+		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
-	value::{Float, Int, Uint, Value},
+	value::{Float, Int, Struct, Uint, Value},
 };
 
 pub fn parse_value(
 	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
 ) -> Value {
-	parse_base(cur, typeid, scope, prov).unwrap_or_default()
+	parse_no_comment(cur, typeid, scope, prov).unwrap_or_default()
 }
 pub fn parse_value_local(
 	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, file: &DeclFileBuilder,
 	prov: &dyn DeclProv,
 ) -> Value {
-	parse_base(cur, typeid, scope, &LocalScope::new_build(file, prov)).unwrap_or_default()
+	parse_no_comment(cur, typeid, scope, &LocalScope::new_build(file, prov))
+		.unwrap_or_default()
+}
+
+struct Ctx<'a, 'src> {
+	scope: &'a mut Scope<'src>,
+	prov: &'a dyn DeclProv,
+	unit_comment: bool,
+	none: bool,
+}
+
+fn parse_no_comment(
+	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
+) -> Option<Value> {
+	match parse_base(cur, typeid, scope, prov) {
+		Continue(value) => value,
+		Break(()) => {
+			cur.expected("a value");
+			skip_value(cur)
+		}
+	}
 }
 
 #[derive(Debug)]
@@ -121,7 +141,7 @@ fn skip_value(cur: &mut Cursor) -> Option<Value> {
 		cur.skip_block(Block::Brace);
 		cur.skip_block(Block::Bracket);
 	}
-	Some(Value::None)
+	None
 }
 fn expected(cur: &mut Cursor, expected: &str) -> Option<Value> {
 	match cur.peek() {
@@ -282,7 +302,7 @@ fn parse_list(
 
 	let start = cur.span_here();
 	let mut items = cur.delim_list::<_, Vec<_>>(Block::Bracket, |cur| {
-		parse_base(cur, item_id, scope, prov)
+		parse_base(cur, item_id, scope, prov).continue_value().flatten()
 	});
 	match len {
 		Some(len) => {
@@ -307,14 +327,19 @@ fn parse_map(
 		return expected(cur, &format!("`map<{key}, {}>` value", value_id.display(prov)));
 	}
 	let items = cur.delim_list::<_, Vec<_>>(Block::Brace, |cur| {
+		let start = cur.off;
 		let key = if cur.test(Ident) && cur.test_next(Equal, 1) {
-			Value::Str(cur.try_ident().unwrap().val.into())
+			Some(Value::Str(cur.try_ident().unwrap().val.into()))
+		} else if let Continue(value) = parse_base(cur, key_id, scope, prov)
+			&& start != cur.off
+		{
+			value
 		} else {
-			parse_base(cur, key_id, scope, prov)?
+			return None;
 		};
 		_ = cur.eat(Equal);
-		let value = parse_base(cur, value_id, scope, prov)?;
-		Some((key, value))
+		let value = parse_no_comment(cur, value_id, scope, prov);
+		key.zip(value)
 	});
 	Some(Value::Map(items.into_iter().collect()))
 }
@@ -363,8 +388,68 @@ fn parse_builtin(
 		_ => unreachable!(),
 	}
 }
-fn parse_fields(cur: &mut Cursor, typeid: &TypeId, fields: &Fields) -> Option<Value> {
-	Some(Value::None)
+
+fn add_field(
+	cur: &mut Cursor, struct_: &mut Struct, field: &Field, value: Value, span: Span,
+	spec_required: &mut usize,
+) {
+	if !struct_.field(field.id()).unwrap().is_none() {
+		cur.error(format!("field \"{}\" specified multiple times", field.name()), span);
+	} else {
+		*spec_required += if field.is_optional() { 0 } else { 1 };
+		_ = struct_.set_field(field.id(), value)
+	}
+}
+fn parse_fields(
+	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, scope: &mut Scope,
+	prov: &dyn DeclProv,
+) -> Option<Value> {
+	if !cur.test(BraceClose) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
+		return expected(cur, &format!("`{}` value", typeid.display(prov)));
+	}
+	let mut struct_ = Struct::for_(fields);
+	let mut spec_required = 0;
+	let start = cur.span_here();
+
+	cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
+		let Some(name) = cur.ident() else { return None };
+		let Some(field) = fields.field_by_name(name.val) else {
+			let msg = format!(
+				"struct `{}` doesnt contains \"{name}\" field",
+				typeid.display(prov)
+			);
+			cur.error(msg, name.span);
+			return None;
+		};
+		if let Some(value) = if field.is_optional() && cur.try_symbol(KwNone) {
+			Some(Value::None)
+		} else {
+			parse_no_comment(cur, field.typeid(), scope, prov)
+		} {
+			add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
+		}
+		Some(())
+	});
+
+	if let Some(children) = fields.tree()
+		&& cur.test(BracketOpen)
+	{
+		let params = children.typeid().params();
+		let start = cur.span_here();
+		let list =
+			parse_list(cur, &params[0], params.get(0).map(|t| t.item().0), scope, prov);
+		let span = start.join(cur.prev().span);
+		add_field(cur, &mut struct_, children, list.unwrap(), span, &mut spec_required);
+	}
+
+	if fields.required() != spec_required {
+		cur.error(
+			"not all required fields are specified".into(),
+			start.join(cur.prev().span),
+		);
+	}
+
+	Some(Value::Struct(struct_))
 }
 
 fn parse_body<'a>(
@@ -373,7 +458,9 @@ fn parse_body<'a>(
 	match resolve_leaf_type(cur, typeid, scope, prov) {
 		Some((_, LeafKind::None)) => Some(Value::None),
 		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid, scope, prov),
-		Some((typeid, LeafKind::Fields(fields))) => parse_fields(cur, &typeid, fields),
+		Some((typeid, LeafKind::Fields(fields))) => {
+			parse_fields(cur, &typeid, fields, scope, prov)
+		}
 		Some((typeid, LeafKind::Union(union))) => {
 			_ = cur.eat(Dot);
 			let Some(name) = cur.ident() else { return skip_value(cur) };
@@ -389,7 +476,9 @@ fn parse_body<'a>(
 				Some(Body::Tagged(inner)) => {
 					parse_body(cur, &inner.resolve_params(typeid.params()), scope, prov)
 				}
-				Some(Body::Fields(fields)) => parse_fields(cur, &typeid, fields),
+				Some(Body::Fields(fields)) => {
+					parse_fields(cur, &typeid, fields, scope, prov)
+				}
 				None => Some(Value::None),
 			}
 			.map(|value| Value::variant(var.tag(), value))
@@ -410,11 +499,10 @@ fn parse_body<'a>(
 
 fn parse_base(
 	cur: &mut Cursor, typeid: &TypeId, scope: &mut Scope, prov: &dyn DeclProv,
-) -> Option<Value> {
+) -> ControlFlow<(), Option<Value>> {
 	let metadata = directiveless_meta(cur, scope);
-	if cur.try_symbol(UnitComment) {
-		skip_value(cur);
-		return None;
+	if cur.test(UnitComment) {
+		return Break(());
 	}
 
 	let specified =
@@ -428,6 +516,5 @@ fn parse_base(
 			(spec, false)
 		}
 	});
-
-	parse_body(cur, typeid, scope, prov).filter(|_| !ignore)
+	Continue(parse_body(cur, typeid, scope, prov).filter(|_| !ignore))
 }

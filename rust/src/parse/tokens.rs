@@ -214,7 +214,7 @@ impl Token {
 }
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Tokens<'a>(pub(crate) &'a [Token]);
-derive_slice_matchable!(Tokens(&[Token]), matchers: true, expected: Debug);
+derive_slice_matchable!(Tokens(&[Token]), matchers: false, expected: Debug);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {

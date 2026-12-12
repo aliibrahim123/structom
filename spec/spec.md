@@ -65,7 +65,7 @@ let list<item> = item (',' item)* ','?;
 
 Comments are ignored and follow the C style: line comments (`//`) and block comments (`/* ... */`). Block comments can nest.
 
-In addition, unit comments (`/-`) comment out the entire item that follows them. The item can be an item definition (struct or union), a metadata, directive, or a value.
+In addition, unit comments (`/-`) comment out the entire item that follows them. The item can be an item definition (struct or union), a metadata, or a directive.
 
 Unit comments can also comment out array items, map items, fields, variants, and generic parameters, along with the `,` that follows them.
 
@@ -87,6 +87,7 @@ struct Struct {
 	// line comment
 	/- field1: u8,
 	/- @meta field1: str, // @meta is removed not the entier field
+	@meta /- field2: str, // the entier field is removed
 }
 ```
 

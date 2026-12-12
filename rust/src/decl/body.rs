@@ -76,6 +76,7 @@ pub struct UnassignedSpace;
 pub struct Fields {
 	is_fixed: bool,
 	tree_children: Option<FieldId>,
+	required: u16,
 	pub(crate) fields: ItemStore<Field, { u16::MAX as u32 }, false>,
 }
 impl Default for Fields {
@@ -85,11 +86,14 @@ impl Default for Fields {
 }
 impl Fields {
 	pub fn new(is_fixed: bool) -> Self {
-		Self { is_fixed, fields: ItemStore::new(), tree_children: None }
+		Self { is_fixed, fields: ItemStore::new(), required: 0, tree_children: None }
 	}
 	pub fn add_field(&mut self, field: Field) -> Result<FieldId, (Field, AssignError)> {
 		self.fields.add(field.name.clone(), field).map(|(field, id)| {
 			field.id = FieldId(id as u16);
+			if !field.is_optional() {
+				self.required += 1;
+			}
 			field.id
 		})
 	}
@@ -98,6 +102,9 @@ impl Fields {
 	) -> Result<FieldId, (Field, AssignError)> {
 		self.fields.add_at(field.name.clone(), field, id as _).map(|(field, id)| {
 			field.id = FieldId(id as u16);
+			if !field.is_optional() {
+				self.required += 1;
+			}
 			field.id
 		})
 	}
@@ -126,6 +133,9 @@ impl Fields {
 	pub fn is_fixed(&self) -> bool {
 		self.is_fixed
 	}
+	pub fn tree(&self) -> Option<&Field> {
+		self.tree_children.and_then(|field| self.field_by_id(field))
+	}
 	pub fn field_by_id(&self, id: FieldId) -> Option<&Field> {
 		self.fields.get_by_id(id.0 as u32)
 	}
@@ -134,6 +144,9 @@ impl Fields {
 	}
 	pub fn count(&self) -> usize {
 		self.fields.items.len()
+	}
+	pub fn required(&self) -> usize {
+		self.required as usize
 	}
 	pub fn as_slice(&self) -> &[Field] {
 		&self.fields.items

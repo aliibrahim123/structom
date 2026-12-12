@@ -10,7 +10,7 @@ use alloc_crate::boxed::Box;
 use crate::parse::Span;
 use crate::{
 	decl::{
-		items::{FieldId, TypeId, VariantTag},
+		items::{FieldId, Fields, TypeId, VariantTag},
 		rich::Metadata,
 	},
 	value::{Value, macro_dump::partial_eq_impl},
@@ -24,6 +24,9 @@ pub struct Struct(Box<[Value]>);
 impl Struct {
 	pub fn new(field_count: u16) -> Self {
 		Self(alloc_crate::vec![Value::None; field_count as usize].into_boxed_slice())
+	}
+	pub fn for_(fields: &Fields) -> Self {
+		Self::new(fields.count() as u16)
 	}
 	pub fn len(&self) -> u16 {
 		self.0.len() as u16
