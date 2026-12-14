@@ -59,6 +59,7 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 	fn off_mut(&mut self) -> &mut usize {
 		&mut self.off
 	}
+	#[cold]
 	fn map_error(&mut self, err: gramex::result::MatchError) -> Self::Error {
 		let err = ParseError::from_match_error(&err, self.src, Span::EMPTY, |buf| {
 			let token = self.tokens.0[err.off];
@@ -239,9 +240,11 @@ impl<'src> Cursor<'src, '_> {
 		}
 		item
 	}
+	#[cold]
 	pub fn expected(&mut self, expected: impl Into<Expected>) {
 		_ = <Self as gramex::cursor::Cursor>::expected::<()>(self, expected);
 	}
+	#[cold]
 	pub fn error(&mut self, msg: String, span: Span) {
 		self.errors.push(ParseError::new(msg, span, self.src));
 	}

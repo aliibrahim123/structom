@@ -65,6 +65,7 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 	fn off_mut(&mut self) -> &mut usize {
 		&mut self.off
 	}
+	#[cold]
 	fn map_error(&mut self, err: gramex::result::MatchError) -> Self::Error {
 		let end_span = match self.error_span {
 			ErrorSpan::Normal { end_span: end } => end,
@@ -139,9 +140,11 @@ impl<'src> Cursor<'src, '_> {
 		self.off = end;
 		Some(Ident { val: &self.slice[start..end], span: Span::new(start, end) })
 	}
+	#[cold]
 	pub fn expected(&mut self, expected: impl Into<Expected>) {
 		_ = <Self as gramex::cursor::Cursor>::expected::<()>(self, expected);
 	}
+	#[cold]
 	pub fn error(&mut self, msg: String, span: Span) {
 		let span = self.error_span.map(span);
 		self.errors.push(ParseError::new(msg, span, self.src));

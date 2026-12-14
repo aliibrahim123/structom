@@ -17,13 +17,13 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{directiveless_meta, skip_typeid, try_parse_typespec},
+		base::{directiveless_meta, skip_metadata, skip_typeid, try_parse_typespec},
 		head::Scope,
 		str_cursor::Cursor as StrCursor,
 		token_cursor::*,
 		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
-	value::{Float, Int, Struct, Uint, Value},
+	value::{Float, Int, Struct, Uint, Uuid, Value},
 };
 
 pub fn parse_value(
@@ -156,9 +156,9 @@ fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Err
 	})
 }
 
-#[cfg(feature = "f16")]
-use half::f16 as F16;
 #[cfg(not(feature = "f16"))]
+use f32 as F16;
+#[cfg(feature = "f16")]
 use half::f16 as F16;
 
 fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Error> {
@@ -218,7 +218,7 @@ fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 	loop {
 		cur.skip_ws();
 		if let Ok(dg) = cur.eat(hex) {
-			return Some(dg.chars().next().unwrap().to_digit(16).unwrap() as u8);
+			return Some((dg.as_bytes()[0] as char).to_digit(16).unwrap() as u8);
 		} else if cur.is_end() {
 			return None;
 		} else {
@@ -226,7 +226,7 @@ fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 		}
 	}
 }
-fn parse_bytes(cur: &mut Cursor) -> Result<Value, Error> {
+fn parse_bytes(cur: &mut Cursor, len: Option<u16>) -> Result<Value, Error> {
 	let Ok(Token { kind: TokenKind::Bytes { unterminated }, span }) = cur.eat(Bytes)
 	else {
 		unreachable!()
@@ -238,7 +238,13 @@ fn parse_bytes(cur: &mut Cursor) -> Result<Value, Error> {
 	while let Some(dg1) = parse_byte_char(&mut cur)
 		&& let Some(dg2) = parse_byte_char(&mut cur)
 	{
-		bytes.push(dg1 << 4 & dg2)
+		bytes.push(dg1 << 4 | dg2)
+	}
+	if let Some(len) = len {
+		if bytes.len() != len as usize {
+			cur.error(format!("expected `{len}` bytes, got `{}`", bytes.len()), span)
+		}
+		bytes.resize(len as usize, 0);
 	}
 	Ok(Value::Bytes(bytes))
 }
@@ -253,7 +259,7 @@ fn parse_list(
 	cur: &mut Cursor, item_id: &TypeId, len: Option<u16>, ctx: Ctx,
 ) -> Result<Value, Error> {
 	if cur.test(Bytes) && item_id.is(&TypeId::U8) {
-		return parse_bytes(cur);
+		return parse_bytes(cur, len);
 	} else if !cur.test(BracketOpen) {
 		let exp = format!("`list<{}>` value", item_id.display(ctx.prov));
 		return expected(cur, &exp, ctx.place);
@@ -291,6 +297,31 @@ fn parse_map(
 	});
 	Ok(Value::Map(items.into_iter().collect()))
 }
+fn parse_uuid(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if cur.test(Bytes) | cur.test(BracketOpen) {
+		parse_list(cur, &TypeId::U8, Some(16), ctx)
+	} else if let Some(str) = cur.try_str() {
+		let mut cur = cur.enter_str(&str);
+		let mut uuid = [0u8; 16];
+		for (i, byte) in uuid.iter_mut().enumerate() {
+			let Ok(dg1) = cur.eat(hex) else { return Err(Error::InvalidValue) };
+			let dg1 = (dg1.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
+			let Ok(dg2) = cur.eat(hex) else { return Err(Error::InvalidValue) };
+			let dg2 = (dg2.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
+			*byte = dg1 << 4 | dg2;
+			if matches!(i, 3 | 5 | 7 | 9) {
+				_ = cur.eat('-');
+			}
+		}
+		if !cur.is_end() {
+			cur.error("expected end of input in `uuid` value".into(), Span::EMPTY);
+		}
+
+		Ok(Value::Uuid(Uuid(uuid)))
+	} else {
+		expected(cur, "`uuid` value", ctx.place)
+	}
+}
 fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if let Some((typeid, _)) = parse_typespec(cur, ctx.scope) {
 		parse_base(cur, &typeid, ctx)
@@ -325,7 +356,7 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 			parse_map(cur, key_id, value_id, ctx)
 		}
 		ItemId::LIST => {
-			let item = typeid.params().get(1).unwrap_or(ANY);
+			let item = typeid.params().get(0).unwrap_or(ANY);
 			parse_list(cur, item, None, ctx)
 		}
 		ItemId::ARR => {
@@ -336,7 +367,7 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 		ItemId::DUR => todo!(),
 		ItemId::BINT => todo!(),
 		ItemId::DEC => todo!(),
-		ItemId::UUID => todo!(),
+		ItemId::UUID => parse_uuid(cur, ctx),
 		ItemId::COLOR => todo!(),
 		id if id.value() >= 0xf000
 			&& let Some(item) = private_file().item_by_id(typeid.item()) =>
@@ -361,7 +392,7 @@ fn add_field(
 fn parse_fields(
 	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, ctx: Ctx,
 ) -> Result<Value, Error> {
-	if !cur.test(BraceClose) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
+	if !cur.test(BraceOpen) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
 		let exp = format!("`{}` value", typeid.display(ctx.prov));
 		return expected(cur, &exp, ctx.place);
 	}
@@ -373,6 +404,7 @@ fn parse_fields(
 		if cur.try_symbol(UnitComment) {
 			cur.try_ident();
 			cur.try_symbol(Equal);
+			skip_metadata(cur);
 			_ = skip_value(cur);
 			return Some(());
 		}
