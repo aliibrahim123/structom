@@ -1307,11 +1307,14 @@ Rich types are types that have two forms:
 
 Rich notations are optional. Parsers that support them can use them to provide a richer user experience, while parsers that do not should dump them as-is.
 
-`rich` is an item/variant-level [directive](#metadata-and-directives) that marks an item as a rich type. If a mismatching value syntax is provided, the value is dumped instead of raising an error.
+A type can have at most 1 rich form, the `rich` directive is a marker and doesnt count.
+
+`rich` is an item/variant-level [directive](#metadata-and-directives) that marks an item as a rich type of user / implementation defined notation. If a mismatching value syntax is provided, the value is dumped instead of raising an error.
 
 #### Example
 
 ```structom
+// #rich ensure the type is always rich even if implementation doesnt know #bitfield
 #rich #bitfield({ a: 3, b: 2, c: 3 })
 struct BitField(u8)
 
@@ -1337,7 +1340,7 @@ The `inst` type represents an instant in time, measured in nanoseconds since the
 
 `inst` is composed in its raw form of 2 fields: `secs` seconds plus `nanos` nanoseconds since the Unix epoch.
 
-`inst` has a rich notation of an [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) date string, normalized to UTC.
+`inst` has a rich notation of a full [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) date time string, normalized to UTC, with expanded years, no leap second, and max of 9 fractional digits.
 
 #### Example
 

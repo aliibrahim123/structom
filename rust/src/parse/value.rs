@@ -1,18 +1,19 @@
-use core::{
-	ops::ControlFlow::{self, Break, Continue},
-	str::FromStr,
-};
+use core::{ops::ControlFlow::Continue, str::FromStr};
 
-use alloc_crate::{borrow::Cow, format, vec::Vec};
+use alloc_crate::{format, vec::Vec};
 use gramex::str::hex;
 
+#[cfg(feature = "rich-bitfield")]
+use crate::decl::rich::BitField;
+#[cfg(feature = "rich-unitfield")]
+use crate::decl::rich::UnitField;
 use crate::{
 	decl::{
 		DeclProv,
-		items::{Body, DeclFileBuilder, Field, Fields, Item, ItemId, TypeId, Union},
+		items::{Body, DeclFileBuilder, Field, Fields, ItemId, TypeId, Union},
 		private::private_file,
 		provider::LocalScope,
-		rich::Metadata,
+		rich::{Form, Metadata, RichNotation},
 	},
 	parse::{
 		Span,
@@ -28,7 +29,8 @@ use crate::{
 pub fn parse_value(
 	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, prov: &dyn DeclProv,
 ) -> Value {
-	parse_base(cur, typeid, Ctx { scope, prov, place: Place::Normal }).unwrap_or_default()
+	parse_entry(cur, typeid, Ctx { scope, prov, place: Place::Normal })
+		.unwrap_or_default()
 }
 pub fn parse_value_local(
 	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, file: &DeclFileBuilder,
@@ -52,14 +54,17 @@ struct Ctx<'a> {
 	prov: &'a dyn DeclProv,
 	place: Place,
 }
+impl Ctx<'_> {
+	fn with_place(self, place: Place) -> Self {
+		Self { place, ..self }
+	}
+}
 
-#[derive(Debug)]
-enum LeafKind<'a> {
-	None,
-	Builtin,
-	Fields(&'a Fields),
-	Union(&'a Union),
-	Rich(&'a Item),
+#[derive(Debug, Clone, Copy)]
+enum Error {
+	UnexpectedToken,
+	MismatchType,
+	InvalidValue,
 }
 
 fn parse_typespec<'a>(cur: &mut Cursor, scope: &Scope) -> Option<(TypeId, Span)> {
@@ -68,77 +73,22 @@ fn parse_typespec<'a>(cur: &mut Cursor, scope: &Scope) -> Option<(TypeId, Span)>
 
 const ANY: &TypeId = &TypeId::ANY;
 
-fn resolve_leaf_type<'a>(
-	cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx<'a>,
-) -> Option<(Cow<'a, TypeId>, LeafKind<'a>)> {
-	let prov = ctx.prov;
-	let mut typeid = Cow::<'a, _>::Borrowed(typeid);
-	let leaf_type = loop {
-		let span = cur.span_here();
-		if *typeid == TypeId::ANY {
-			if let Some((new, _)) = parse_typespec(cur, ctx.scope) {
-				typeid = Cow::Owned(new);
-			} else {
-				return None;
-			}
-		} else if *typeid == TypeId::NONE {
-			break LeafKind::None;
-		} else if typeid.is_builtin() && typeid.item() == ItemId::FAR {
-			typeid = match typeid {
-				Cow::Borrowed(t) => Cow::Borrowed(&t.params()[0]),
-				Cow::Owned(mut t) => Cow::Owned(t.params.swap_remove(0)),
-			};
-		} else if typeid.is_builtin() && typeid.item().value() >= 0xf000 {
-			let Some(item) = private_file().item_by_id(typeid.item()) else {
-				cur.error(format!("unresolved type `{}`", typeid.display(prov)), span);
-				return None;
-			};
-			break LeafKind::Fields(item.as_struct().unwrap().as_fields().unwrap());
-		} else if typeid.is_builtin() {
-			break LeafKind::Builtin;
-		} else {
-			let Some(item) = prov
-				.get_file(typeid.ns())
-				.and_then(|file| file.item_by_id(typeid.item()))
-			else {
-				cur.error(format!("unresolved type `{}`", typeid.display(prov)), span);
-				return None;
-			};
-			if ctx.place != Place::RichRaw && item.rich_notation().is_rich() {
-				break LeafKind::Rich(item);
-			} else if let Some(body) = item.as_struct() {
-				match body {
-					Body::Fields(fields) => break LeafKind::Fields(fields),
-					Body::Tagged(i) => match typeid {
-						Cow::Borrowed(t) => typeid = i.resolve_params(t.params()),
-						Cow::Owned(t) => {
-							typeid = Cow::Owned(i.resolve_params(t.params()).into_owned())
-						}
-					},
-				}
-			} else if let Some(union) = item.as_union() {
-				break LeafKind::Union(union);
-			}
-		}
-	};
-	Some((typeid, leaf_type))
-}
-
-fn skip_value(cur: &mut Cursor) -> Option<Value> {
+fn skip_value(cur: &mut Cursor) -> Result<Value, Error> {
 	while skip_typeid(cur) || cur.try_symbol(Dot) && cur.try_ident().is_some() {}
 	if let Some(Int | Float | StrTk | KwFalse | KwTrue | KwNone | Bytes) =
 		cur.peek().map(|token| token.kind.tag())
 	{
 		cur.skip();
+		Err(Error::MismatchType)
+	} else if cur.skip_block(Block::Brace) | cur.skip_block(Block::Bracket) {
+		Err(Error::MismatchType)
 	} else {
-		cur.skip_block(Block::Brace);
-		cur.skip_block(Block::Bracket);
+		Err(Error::UnexpectedToken)
 	}
-	None
 }
-fn expected(cur: &mut Cursor, expected: &str, place: Place) -> Option<Value> {
+fn expected(cur: &mut Cursor, expected: &str, place: Place) -> Result<Value, Error> {
 	if place == Place::RichRaw {
-		return None;
+		return Err(Error::MismatchType);
 	}
 	match cur.peek() {
 		Some(Token { kind: TokenKind::Dot, span }) => cur.error(
@@ -157,21 +107,26 @@ fn expected(cur: &mut Cursor, expected: &str, place: Place) -> Option<Value> {
 	}
 	skip_value(cur)
 }
-
-fn parse_none(cur: &mut Cursor) -> Option<Value> {
-	cur.try_symbol(KwNone);
-	Some(Value::None)
+fn unresolved_type(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
+	cur.error(format!("unresolved type `{}`", typeid.display(ctx.prov)), cur.span_here());
+	_ = skip_value(cur);
+	Err(Error::MismatchType)
 }
-fn parse_bool(cur: &mut Cursor, place: Place) -> Option<Value> {
+
+fn parse_none(cur: &mut Cursor) -> Result<Value, Error> {
+	cur.try_symbol(KwNone);
+	Ok(Value::None)
+}
+fn parse_bool(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
 	if cur.try_symbol(KwFalse) {
-		Some(Value::Bool(false))
+		Ok(Value::Bool(false))
 	} else if cur.try_symbol(KwTrue) {
-		Some(Value::Bool(true))
+		Ok(Value::Bool(true))
 	} else {
 		expected(cur, "`bool` value", place)
 	}
 }
-fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
+fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Error> {
 	let (kind, min, max) = match type_ {
 		ItemId::U8 => ("`u8` value", 0, u8::MAX as u64),
 		ItemId::U16 => ("`u16` value", 0, u16::MAX as u64),
@@ -186,9 +141,9 @@ fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 	if !cur.test(Int) {
 		return expected(cur, kind, place);
 	}
-	let (mag, is_neg, _) = cur.try_int(kind, min, max)?;
+	let (mag, is_neg, _) = cur.try_int(kind, min, max).ok_or(Error::InvalidValue)?;
 	let signed = || if is_neg { mag.wrapping_neg() as i64 } else { mag as i64 };
-	Some(match type_ {
+	Ok(match type_ {
 		ItemId::U8 => Value::Uint(Uint::U8(mag as u8)),
 		ItemId::U16 => Value::Uint(Uint::U16(mag as u16)),
 		ItemId::U32 => Value::Uint(Uint::U32(mag as u32)),
@@ -206,7 +161,7 @@ use half::f16 as F16;
 #[cfg(not(feature = "f16"))]
 use half::f16 as F16;
 
-fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
+fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Error> {
 	let expected_value = match type_ {
 		ItemId::F16 => "`f16` value",
 		ItemId::F32 => "`f32` value",
@@ -221,7 +176,7 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 		_ => return expected(cur, expected_value, place),
 	};
 	cur.skip();
-	Some(match (kind, type_) {
+	Ok(match (kind, type_) {
 		(FloatKind::PosInf, ItemId::F16) => Value::Float(F16::INFINITY.into()),
 		(FloatKind::PosInf, ItemId::F32) => Value::Float(Float::F32(f32::INFINITY)),
 		(FloatKind::PosInf, ItemId::F64) => Value::Float(Float::F64(f64::INFINITY)),
@@ -239,7 +194,7 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 			let raw = if has_dash { &src.replace('_', "") } else { src };
 			let Ok(value) = f64::from_str(raw) else {
 				cur.error(format!("invalid {expected_value} `{src}`"), span);
-				return None;
+				return Err(Error::InvalidValue);
 			};
 			match type_ {
 				#[cfg(feature = "f16")]
@@ -253,10 +208,11 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Option<Value> {
 		}
 	})
 }
-fn parse_str(cur: &mut Cursor, place: Place) -> Option<Value> {
-	cur.try_str()
-		.map(|str| Value::Str(str.val.into_owned().into()))
-		.or_else(|| expected(cur, "`str` value", place))
+fn parse_str(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
+	match cur.try_str() {
+		Some(str) => Ok(Value::Str(str.val.into_owned().into())),
+		None => expected(cur, "`str` value", place),
+	}
 }
 fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 	loop {
@@ -270,10 +226,10 @@ fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 		}
 	}
 }
-fn parse_bytes(cur: &mut Cursor) -> Option<Value> {
+fn parse_bytes(cur: &mut Cursor) -> Result<Value, Error> {
 	let Ok(Token { kind: TokenKind::Bytes { unterminated }, span }) = cur.eat(Bytes)
 	else {
-		return None;
+		unreachable!()
 	};
 	let end = span.end() - if unterminated { 0 } else { 1 };
 	let mut cur =
@@ -284,11 +240,18 @@ fn parse_bytes(cur: &mut Cursor) -> Option<Value> {
 	{
 		bytes.push(dg1 << 4 & dg2)
 	}
-	Some(Value::Bytes(bytes))
+	Ok(Value::Bytes(bytes))
+}
+fn parse_collection_item(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
+	match parse_entry(cur, typeid, ctx) {
+		Ok(value) => Some(value),
+		Err(Error::InvalidValue | Error::MismatchType) => Some(Value::None),
+		Err(_) => None,
+	}
 }
 fn parse_list(
 	cur: &mut Cursor, item_id: &TypeId, len: Option<u16>, ctx: Ctx,
-) -> Option<Value> {
+) -> Result<Value, Error> {
 	if cur.test(Bytes) && item_id.is(&TypeId::U8) {
 		return parse_bytes(cur);
 	} else if !cur.test(BracketOpen) {
@@ -298,54 +261,58 @@ fn parse_list(
 
 	let start = cur.span_here();
 	let mut items = cur.delim_list::<_, Vec<_>>(Block::Bracket, |cur| {
-		parse_base(cur, item_id, Ctx { place: Place::CompoundItem, ..ctx })
+		parse_collection_item(cur, item_id, ctx.with_place(Place::CompoundItem))
 	});
-	match len {
-		Some(len) => {
-			if items.len() != len as usize {
-				cur.error(
-					format!("expected `{len}` items, got `{}`", items.len()),
-					start.join(cur.prev().span),
-				)
-			}
-			items.resize(len as usize, Value::None);
-			Some(Value::Arr(items.into_boxed_slice()))
+	if let Some(len) = len {
+		if items.len() != len as usize {
+			cur.error(
+				format!("expected `{len}` items, got `{}`", items.len()),
+				start.join(cur.prev().span),
+			)
 		}
-		None => Some(Value::List(items)),
+		items.resize(len as usize, Value::None);
+		Ok(Value::Arr(items.into_boxed_slice()))
+	} else {
+		Ok(Value::List(items))
 	}
 }
 fn parse_map(
 	cur: &mut Cursor, key_id: &TypeId, value_id: &TypeId, ctx: Ctx,
-) -> Option<Value> {
+) -> Result<Value, Error> {
 	if !cur.test(BraceOpen) {
 		let (key, value) = (key_id.display(ctx.prov), value_id.display(ctx.prov));
 		return expected(cur, &format!("`map<{key}, {value}>` value"), ctx.place);
 	}
 	let items = cur.delim_list::<_, Vec<_>>(Block::Brace, |cur| {
-		let key = parse_base(cur, key_id, Ctx { place: Place::MapKey, ..ctx });
+		let key = parse_collection_item(cur, key_id, ctx.with_place(Place::MapKey));
 		_ = cur.eat(Equal);
-		let value = parse_base(cur, value_id, Ctx { place: Place::Normal, ..ctx });
+		let value = parse_collection_item(cur, value_id, ctx.with_place(Place::Normal));
 		key.zip(value)
 	});
-	Some(Value::Map(items.into_iter().collect()))
+	Ok(Value::Map(items.into_iter().collect()))
 }
-fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Option<Value> {
-	match cur.peek().map(|token| token.kind.tag()) {
-		Some(KwTrue | KwFalse) => parse_bool(cur, ctx.place),
-		Some(Int) => parse_int(cur, ItemId::I64, ctx.place),
-		Some(Float) => parse_float(cur, ItemId::F64, ctx.place),
-		Some(StrTk) => parse_str(cur, ctx.place),
-		Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
-		Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
-		None | Some(KwNone) => parse_none(cur),
-		_ => expected(cur, "any value", ctx.place),
+fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if let Some((typeid, _)) = parse_typespec(cur, ctx.scope) {
+		parse_base(cur, &typeid, ctx)
+	} else {
+		match cur.peek().map(|token| token.kind.tag()) {
+			Some(KwTrue | KwFalse) => parse_bool(cur, ctx.place),
+			Some(Int) => parse_int(cur, ItemId::I64, ctx.place),
+			Some(Float) => parse_float(cur, ItemId::F64, ctx.place),
+			Some(StrTk) => parse_str(cur, ctx.place),
+			Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
+			Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
+			None | Some(KwNone) => parse_none(cur),
+			_ => expected(cur, "any value", ctx.place),
+		}
 	}
 }
-fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
+fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
 	match typeid.item() {
 		ItemId::NONE => parse_none(cur),
 		ItemId::BOOL => parse_bool(cur, ctx.place),
 		ItemId::ANY => parse_any(cur, ctx),
+		ItemId::FAR => parse_base(cur, typeid.params().get(0).unwrap_or(ANY), ctx),
 		(ItemId::U8 | ItemId::U16 | ItemId::U32 | ItemId::U64 | ItemId::I8)
 		| (ItemId::I16 | ItemId::I32 | ItemId::I64) => parse_int(cur, typeid.item(), ctx.place),
 		ItemId::F16 | ItemId::F32 | ItemId::F64 => {
@@ -371,7 +338,12 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 		ItemId::DEC => todo!(),
 		ItemId::UUID => todo!(),
 		ItemId::COLOR => todo!(),
-		_ => unreachable!(),
+		id if id.value() >= 0xf000
+			&& let Some(item) = private_file().item_by_id(typeid.item()) =>
+		{
+			parse_fields(cur, typeid, item.as_struct().unwrap().as_fields().unwrap(), ctx)
+		}
+		_ => unresolved_type(cur, typeid, ctx),
 	}
 }
 
@@ -388,7 +360,7 @@ fn add_field(
 }
 fn parse_fields(
 	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, ctx: Ctx,
-) -> Option<Value> {
+) -> Result<Value, Error> {
 	if !cur.test(BraceClose) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
 		let exp = format!("`{}` value", typeid.display(ctx.prov));
 		return expected(cur, &exp, ctx.place);
@@ -401,7 +373,7 @@ fn parse_fields(
 		if cur.try_symbol(UnitComment) {
 			cur.try_ident();
 			cur.try_symbol(Equal);
-			skip_value(cur);
+			_ = skip_value(cur);
 			return Some(());
 		}
 		let Some(name) = cur.ident() else { return None };
@@ -416,7 +388,7 @@ fn parse_fields(
 
 		_ = cur.eat(Equal);
 		let place = if field.is_optional() { Place::Optional } else { Place::Normal };
-		if let Some(value) = parse_base(cur, field.typeid(), Ctx { place, ..ctx }) {
+		if let Ok(value) = parse_entry(cur, field.typeid(), Ctx { place, ..ctx }) {
 			add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
 		}
 		Some(())
@@ -427,7 +399,7 @@ fn parse_fields(
 	{
 		let params = children.typeid().params();
 		let start = cur.span_here();
-		let list = parse_list(cur, &params[0], params.get(0).map(|t| t.item().0), ctx);
+		let list = parse_list(cur, &params[0], params.get(1).map(|t| t.item().0), ctx);
 		let span = start.join(cur.prev().span);
 		add_field(cur, &mut struct_, children, list.unwrap(), span, &mut spec_required);
 	}
@@ -439,50 +411,119 @@ fn parse_fields(
 		);
 	}
 
-	Some(Value::Struct(struct_))
+	Ok(Value::Struct(struct_))
 }
+#[cfg(feature = "rich-bitfield")]
+fn parse_bitfield(
+	cur: &mut Cursor, bitfield: &BitField, ctx: Ctx,
+) -> Result<Value, Error> {
+	todo!()
+}
+#[cfg(feature = "rich-unitfield")]
+fn parse_unitfield(
+	cur: &mut Cursor, unitfield: &UnitField, ctx: Ctx,
+) -> Result<Value, Error> {
+	todo!()
+}
+fn parse_rich(
+	cur: &mut Cursor, rich_notation: &RichNotation, value: Result<Value, Error>,
+	typeid: &TypeId, ctx: Ctx,
+) -> Result<Value, Error> {
+	match value {
+		Ok(value) => Ok(value),
+		Err(Error::InvalidValue) => Err(Error::InvalidValue),
+		Err(_) => match rich_notation.form() {
+			#[cfg(feature = "rich-bitfield")]
+			Some(Form::BitField(bitfield)) => parse_bitfield(cur, bitfield, ctx),
+			#[cfg(feature = "rich-unitfield")]
+			Some(Form::UnitField(bitfield)) => parse_unitfield(cur, bitfield, ctx),
+			Some(Form::Reader(reader)) => {
+				let start = cur.span_here();
+				reader.call(parse_any(cur, ctx)?).map_err(|err| {
+					let msg = format!(
+						"while parsing through `{}` reader: {err}",
+						typeid.display(ctx.prov)
+					);
+					cur.error(msg, start.join(cur.prev().span));
+					Error::InvalidValue
+				})
+			}
+			_ => parse_any(cur, ctx),
+		},
+	}
+}
+fn parse_body(
+	cur: &mut Cursor, body: &Body, rich_notation: &RichNotation, typeid: &TypeId,
+	ctx: Ctx,
+) -> Result<Value, Error> {
+	let new_ctx =
+		if rich_notation.is_rich() { ctx.with_place(Place::RichRaw) } else { ctx };
+	let value = match body {
+		Body::Fields(fields) => parse_fields(cur, typeid, fields, new_ctx),
+		Body::Tagged(inner) => {
+			parse_base(cur, &inner.resolve_params(typeid.params()), new_ctx)
+		}
+	};
+	if rich_notation.is_rich() {
+		parse_rich(cur, rich_notation, value, typeid, ctx)
+	} else {
+		value
+	}
+}
+fn parse_variant(
+	cur: &mut Cursor, union: &Union, typeid: &TypeId, ctx: Ctx,
+) -> Result<Value, Error> {
+	let Some(name) = cur.ident() else { return skip_value(cur) };
+	let Some(var) = union.variant_by_name(name.val) else {
+		let msg = format!(
+			"union `{}` doesnt contains \"{name}\" variant`",
+			typeid.display(ctx.prov)
+		);
+		cur.error(msg, name.span);
+		_ = skip_value(cur);
+		return Err(Error::InvalidValue);
+	};
 
-fn parse_body<'a>(cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx) -> Option<Value> {
-	match resolve_leaf_type(cur, typeid, ctx) {
-		Some((_, LeafKind::None)) => Some(Value::None),
-		Some((typeid, LeafKind::Builtin)) => parse_builtin(cur, &typeid, ctx),
-		Some((typeid, LeafKind::Fields(fields))) => {
-			parse_fields(cur, &typeid, fields, ctx)
-		}
-		Some((typeid, LeafKind::Union(union))) => {
-			_ = cur.eat(Dot);
-			let Some(name) = cur.ident() else { return skip_value(cur) };
-			let Some(var) = union.variant_by_name(name.val) else {
-				let msg = format!(
-					"union `{}` doesnt contains \"{name}\" variant`",
-					typeid.display(ctx.prov)
-				);
-				cur.error(msg, name.span);
-				return skip_value(cur);
-			};
-			match var.body() {
-				Some(Body::Tagged(inner)) => {
-					parse_body(cur, &inner.resolve_params(typeid.params()), ctx)
-				}
-				Some(Body::Fields(fields)) => parse_fields(cur, &typeid, fields, ctx),
-				None => Some(Value::None),
+	if let Some(body) = var.body() {
+		parse_body(cur, body, var.rich_notation(), typeid, ctx)
+	} else {
+		Ok(Value::None)
+	}
+	.map(|value| Value::variant(var.tag(), value))
+}
+fn parse_base<'a>(
+	cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx,
+) -> Result<Value, Error> {
+	let prov = ctx.prov;
+	if typeid.is_builtin() {
+		parse_builtin(cur, typeid, ctx)
+	} else {
+		let Some(item) =
+			prov.get_file(typeid.ns()).and_then(|file| file.item_by_id(typeid.item()))
+		else {
+			return unresolved_type(cur, typeid, ctx);
+		};
+		let rich_not = item.rich_notation();
+		if let Some(body) = item.as_struct() {
+			parse_body(cur, body, rich_not, typeid, ctx)
+		} else if let Some(union) = item.as_union() {
+			let dot = cur.eat(Dot).is_ok();
+			if !dot && rich_not.is_rich() {
+				return parse_rich(cur, rich_not, Err(Error::MismatchType), typeid, ctx);
 			}
-			.map(|value| Value::variant(var.tag(), value))
+			parse_variant(cur, union, typeid, ctx)
+		} else {
+			cur.error(
+				format!("item `{}` is reserved", typeid.display(prov)),
+				cur.span_here(),
+			);
+			_ = skip_value(cur);
+			return Err(Error::InvalidValue);
 		}
-		Some((typeid, LeafKind::Rich(item))) => {
-			if let Some(value) =
-				parse_body(cur, &typeid, Ctx { place: Place::RichRaw, ..ctx })
-			{
-				Some(value)
-			} else {
-				parse_any(cur, ctx)
-			}
-		}
-		None => skip_value(cur),
 	}
 }
 
-fn parse_base(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
+fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
 	let metadata = directiveless_meta(cur, ctx.scope);
 	if cur.test(UnitComment) {
 		if matches!(ctx.place, Place::CompoundItem | Place::MapKey) {
@@ -493,18 +534,18 @@ fn parse_base(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 		} else {
 			cur.expected("a value");
 			cur.skip();
-			skip_value(cur);
+			_ = skip_value(cur);
 		}
-		return None;
+		return Err(Error::UnexpectedToken);
 	}
 
 	if (ctx.place == Place::MapKey && cur.test_next(Equal, 1))
 		&& let Some(key) = cur.try_ident()
 	{
-		return Some(Value::Str(key.val.into()));
+		return Ok(Value::Str(key.val.into()));
 	}
 	if ctx.place == Place::Optional && cur.try_symbol(KwNone) {
-		return Some(Value::None);
+		return Ok(Value::None);
 	}
 
 	let specified =
@@ -518,5 +559,10 @@ fn parse_base(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 			(spec, false)
 		}
 	});
-	parse_body(cur, typeid, ctx).filter(|_| !ignore)
+
+	match parse_base(cur, typeid, ctx) {
+		Ok(_) if ignore => Err(Error::MismatchType),
+		Ok(value) => Ok(value),
+		Err(err) => Err(err),
+	}
 }

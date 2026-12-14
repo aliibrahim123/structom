@@ -8,7 +8,7 @@ use crate::decl::{DeclProv, id::FieldId, resolve_item};
 #[cfg(feature = "rich-unitfield")]
 use crate::{decl::DeclNs, utils::HashMap};
 
-use alloc_crate::{string::String, vec::Vec};
+use alloc_crate::{boxed::Box, string::String, vec::Vec};
 use compact_str::CompactString;
 use thin_vec::ThinVec;
 
@@ -120,7 +120,7 @@ impl<'a, G: IntoIterator<Item = Value>> FromIterator<(&'a str, G)> for Metadata 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotationError {
-	Duplicate,
+	Existing,
 	Disallowed,
 	Invalid,
 }
@@ -149,25 +149,25 @@ pub(crate) struct RichCapabilities {
 pub struct RichNotation {
 	pub(crate) caps: RichCapabilities,
 	rich_marker: bool,
-	forms: ThinVec<Form>,
+	form: Option<Box<Form>>,
 }
 impl RichNotation {
 	pub(crate) fn new(caps: RichCapabilities) -> Self {
-		Self { caps, rich_marker: false, forms: ThinVec::new() }
+		Self { caps, rich_marker: false, form: None }
 	}
 
 	pub fn mark_rich(&mut self) {
 		self.rich_marker = true;
 	}
 	pub fn is_rich(&self) -> bool {
-		self.rich_marker || !self.forms.is_empty()
+		self.rich_marker || self.form.is_some()
 	}
 
-	pub fn add_reader(&mut self, name: &str, fun: ReaderFn) -> Result<(), NotationError> {
-		if self.forms.iter().any(|f| matches!(f, Form::Reader(ot) if name == ot.name)) {
-			return Err(NotationError::Duplicate);
+	pub fn add_reader(&mut self, fun: ReaderFn) -> Result<(), NotationError> {
+		if matches!(self.form.as_deref(), Some(Form::Reader(_))) {
+			return Err(NotationError::Existing);
 		}
-		self.forms.push(Form::Reader(Reader { name: name.into(), fun }));
+		self.form = Some(Box::new(Form::Reader(Reader { fun })));
 		Ok(())
 	}
 	#[cfg(feature = "rich-bitfield")]
@@ -183,13 +183,13 @@ impl RichNotation {
 		{
 			return Err((bitfield, NotationError::Invalid));
 		}
-		if self.forms.iter().any(|form| matches!(form, Form::BitField(_))) {
-			return Err((bitfield, NotationError::Duplicate));
+		if matches!(self.form.as_deref(), Some(Form::BitField(_))) {
+			return Err((bitfield, NotationError::Existing));
 		}
 		if fit_container {
 			bitfield.size = self.caps.bitfield_size;
 		}
-		self.forms.push(Form::BitField(bitfield));
+		self.form = Some(Box::new(Form::BitField(bitfield)));
 		Ok(())
 	}
 	#[cfg(feature = "rich-unitfield")]
@@ -197,43 +197,41 @@ impl RichNotation {
 		if !self.caps.allow_unitfield {
 			return Err(NotationError::Disallowed);
 		}
-		if self.forms.iter().any(|form| matches!(form, Form::UnitField(_))) {
-			return Err(NotationError::Duplicate);
+		if matches!(self.form.as_deref(), Some(Form::UnitField(_))) {
+			return Err(NotationError::Existing);
 		}
-		self.forms
-			.push(Form::UnitField(UnitField::new(ItemId(self.caps.unitfield_type))));
-		let Some(Form::UnitField(unitfield)) = self.forms.last_mut() else {
+		self.form = Some(Box::new(Form::UnitField(UnitField::new(ItemId(
+			self.caps.unitfield_type,
+		)))));
+		let Some(Form::UnitField(unitfield)) = self.form.as_deref_mut() else {
 			unreachable!()
 		};
 		Ok(unitfield)
 	}
 
-	pub fn get_reader(&self, name: &str) -> Option<&Reader> {
-		self.forms.iter().find_map(|form| match form {
-			Form::Reader(reader) if reader.name == name => Some(reader),
+	pub fn as_reader(&self) -> Option<&Reader> {
+		self.form.as_deref().and_then(|form| match form {
+			Form::Reader(reader) => Some(reader),
 			_ => None,
 		})
 	}
 	#[cfg(feature = "rich-bitfield")]
-	pub fn get_bitfield(&self) -> Option<&BitField> {
-		self.forms.iter().find_map(|form| match form {
+	pub fn as_bitfield(&self) -> Option<&BitField> {
+		self.form.as_deref().and_then(|form| match form {
 			Form::BitField(bf) => Some(bf),
 			_ => None,
 		})
 	}
 	#[cfg(feature = "rich-unitfield")]
-	pub fn get_unitfield(&self) -> Option<&UnitField> {
-		self.forms.iter().find_map(|form| match form {
+	pub fn as_unitfield(&self) -> Option<&UnitField> {
+		self.form.as_deref().and_then(|form| match form {
 			Form::UnitField(uf) => Some(uf),
 			_ => None,
 		})
 	}
 
-	pub fn form_count(&self) -> usize {
-		self.forms.len()
-	}
-	pub fn forms(&self) -> &[Form] {
-		&self.forms
+	pub fn form(&self) -> Option<&Form> {
+		self.form.as_deref()
 	}
 }
 
@@ -312,13 +310,9 @@ pub type ReaderFn = fn(Value) -> Result<Value, String>;
 
 #[derive(Debug, Clone)]
 pub struct Reader {
-	name: CompactString,
 	fun: ReaderFn,
 }
 impl Reader {
-	pub fn name(&self) -> &str {
-		&self.name
-	}
 	pub fn fun(&self) -> ReaderFn {
 		self.fun
 	}
@@ -389,7 +383,7 @@ impl BitField {
 			BitFieldType::Typed(typeid) => {
 				let item = resolve_item(typeid, prov)
 					.map_err(|_| AssignError::UnresolvedType)?;
-				if let Some(bitfield) = item.rich_notation().get_bitfield() {
+				if let Some(bitfield) = item.rich_notation().as_bitfield() {
 					bitfield.size()
 				} else {
 					return Err(AssignError::InvalidType);

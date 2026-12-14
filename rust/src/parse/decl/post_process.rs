@@ -33,7 +33,6 @@ use crate::{
 		tokens::Block,
 		value::{parse_value, parse_value_local},
 	},
-	utils::BoolExt,
 	value::Value,
 };
 
@@ -188,13 +187,15 @@ fn resolve_bitfield(
 	let rich_notation = rich_notation(file, owner);
 	match rich_notation.add_bitfield(bitfield, !has_size) {
 		Ok(_) => {}
+		Err((_, NotationError::Existing)) => {
+			cur.error("multiple rich notation on the same type".into(), span)
+		}
 		Err((_, NotationError::Disallowed)) => {
 			Directive::Bitfield.invalid_place(cur, span, false)
 		}
 		Err((_, NotationError::Invalid)) => {
 			cur.error(invalid_bitfield_error(file, owner, size), span)
 		}
-		_ => unreachable!(),
 	}
 }
 
@@ -224,9 +225,17 @@ fn resolve_unitfield(
 	cur: &mut Cursor, body: NonZeroUsize, file: &mut DeclFileBuilder, scope: &mut Scope,
 	span: Span, owner: RichOwner,
 ) {
-	let Ok(unitfield) = rich_notation(file, owner).add_unitfield() else {
-		Directive::Unitfield.invalid_place(cur, span, false);
-		return;
+	let unitfield = match rich_notation(file, owner).add_unitfield() {
+		Ok(unitfield) => unitfield,
+		Err(NotationError::Existing) => {
+			cur.error("multiple rich notation on the same type".into(), span);
+			return;
+		}
+		Err(NotationError::Disallowed) => {
+			Directive::Unitfield.invalid_place(cur, span, false);
+			return;
+		}
+		Err(_) => unreachable!(),
 	};
 
 	cur.off = body.into();
