@@ -1482,7 +1482,7 @@ The `color` type represents an [RGBA](https://en.wikipedia.org/wiki/RGBA_color_m
 
 `color` is composed in its raw form of red, green, blue, and alpha `u8` components.
 
-`color` has a rich notation of a hex color string of the form `#rrggbbaa`, where `r`, `g`, `b`, and the optional `a` are hex digits.
+`color` has a rich notation of a hex color string of the form `#rrggbbaa`, where `r`, `g`, `b`, and the optional `a` are hex digits, which default to 255 (opaque).
 
 ```gramex
 let color_str = '#' (red = hex[2]) (green = hex[2]) (blue = hex[2]) (alpha? = hex[2]);

@@ -50,6 +50,7 @@ impl Directive {
 			_ => None,
 		}
 	}
+	#[cold]
 	pub fn invalid_place(self, cur: &mut Cursor, span: Span, skip: bool) {
 		let msg = match self {
 			Directive::Import => {

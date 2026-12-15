@@ -12,14 +12,53 @@ use crate::decl::{
 	items::TypeId,
 };
 
+const INST_RAW_ID: u16 = 0xf000;
+const DEC_RAW_ID: u16 = 0xf001;
+const COLOR_RAW_ID: u16 = 0xf002;
+const UNITDEF_ID: u16 = 0xf010;
+
 #[cfg(feature = "rich-unitfield")]
 pub fn unit_def_typeid(unit_type: TypeId) -> TypeId {
-	TypeId::with_params_unchecked(DeclNs::BUILT_INS, ItemId(0xf000), [unit_type])
+	TypeId::with_params_unchecked(DeclNs::BUILT_INS, ItemId(UNITDEF_ID), [unit_type])
 }
+
+pub const INST_RAW_TYPEID: TypeId =
+	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(INST_RAW_ID));
+pub const DEC_RAW_TYPEID: TypeId =
+	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(DEC_RAW_ID));
+pub const COLOR_RAW_TYPEID: TypeId =
+	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(COLOR_RAW_ID));
 
 pub static PRIVATE_FILE: AtomicPtr<DeclFile> = AtomicPtr::new(core::ptr::null_mut());
 pub fn init_private_file() -> &'static DeclFile {
 	let mut file = DeclFileBuilder::new("@structom/private");
+
+	{
+		let mut fields = Fields::new(true);
+		fields.add_field(Field::new("secs", TypeId::I64)).unwrap();
+		fields.add_field(Field::new("nanos", TypeId::U32)).unwrap();
+		let item = Item::struct_("InstRaw", Body::Fields(fields)).unwrap();
+		file.add_item_at(item, INST_RAW_ID).unwrap();
+	}
+
+	{
+		let mut fields = Fields::new(true);
+		fields.add_field(Field::new("exp", TypeId::I32)).unwrap();
+		fields.add_field(Field::new("mant", TypeId::BINT)).unwrap();
+		let item = Item::struct_("DecRaw", Body::Fields(fields)).unwrap();
+		file.add_item_at(item, DEC_RAW_ID).unwrap();
+	}
+
+	{
+		let mut fields = Fields::new(true);
+		fields.add_field(Field::new("r", TypeId::U8)).unwrap();
+		fields.add_field(Field::new("g", TypeId::U8)).unwrap();
+		fields.add_field(Field::new("b", TypeId::U8)).unwrap();
+		fields.add_field(Field::new("a", TypeId::U8)).unwrap();
+		let item = Item::struct_("ColorRaw", Body::Fields(fields)).unwrap();
+		file.add_item_at(item, COLOR_RAW_ID).unwrap();
+	}
+
 	#[cfg(feature = "rich-unitfield")]
 	{
 		let unit_type = TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(0));
@@ -33,9 +72,9 @@ pub fn init_private_file() -> &'static DeclFile {
 		field.set_optional(None);
 		fields.add_field(field).unwrap();
 
-		let mut item = Item::struct_("__UnitDef", Body::Fields(fields)).unwrap();
+		let mut item = Item::struct_("UnitDef", Body::Fields(fields)).unwrap();
 		item.generic_params_mut().add("UnitType").unwrap();
-		file.add_item_at(item, 0xf000).unwrap();
+		file.add_item_at(item, UNITDEF_ID).unwrap();
 	};
 
 	let new = Arc::into_raw(file.finalize().unwrap().0) as *mut DeclFile;

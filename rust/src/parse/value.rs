@@ -10,8 +10,8 @@ use crate::decl::rich::UnitField;
 use crate::{
 	decl::{
 		DeclProv,
-		items::{Body, DeclFileBuilder, Field, Fields, ItemId, TypeId, Union},
-		private::private_file,
+		items::{Body, DeclFileBuilder, Field, FieldId, Fields, ItemId, TypeId, Union},
+		private::{COLOR_RAW_TYPEID, private_file},
 		provider::LocalScope,
 		rich::{Form, Metadata, RichNotation},
 	},
@@ -23,7 +23,7 @@ use crate::{
 		token_cursor::*,
 		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
-	value::{Float, Int, Struct, Uint, Uuid, Value},
+	value::{Color, Float, Int, Struct, Uint, Uuid, Value},
 };
 
 pub fn parse_value(
@@ -297,30 +297,72 @@ fn parse_map(
 	});
 	Ok(Value::Map(items.into_iter().collect()))
 }
+fn parse_byte(cur: &mut StrCursor) -> Option<u8> {
+	let dg1 = (cur.eat(hex).ok()?.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
+	let dg2 = (cur.eat(hex).ok()?.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
+	Some(dg1 << 4 | dg2)
+}
 fn parse_uuid(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
-	if cur.test(Bytes) | cur.test(BracketOpen) {
-		parse_list(cur, &TypeId::U8, Some(16), ctx)
+	let uuid: [u8; 16] = if cur.test(Bytes) | cur.test(BracketOpen) {
+		parse_list(cur, &TypeId::U8, Some(16), ctx)?
+			.try_into()
+			.map_err(|_| Error::InvalidValue)?
 	} else if let Some(str) = cur.try_str() {
 		let mut cur = cur.enter_str(&str);
 		let mut uuid = [0u8; 16];
 		for (i, byte) in uuid.iter_mut().enumerate() {
-			let Ok(dg1) = cur.eat(hex) else { return Err(Error::InvalidValue) };
-			let dg1 = (dg1.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
-			let Ok(dg2) = cur.eat(hex) else { return Err(Error::InvalidValue) };
-			let dg2 = (dg2.as_bytes()[0] as char).to_digit(16).unwrap() as u8;
-			*byte = dg1 << 4 | dg2;
+			*byte = parse_byte(&mut cur).ok_or(Error::InvalidValue)?;
 			if matches!(i, 3 | 5 | 7 | 9) {
 				_ = cur.eat('-');
 			}
 		}
 		if !cur.is_end() {
-			cur.error("expected end of input in `uuid` value".into(), Span::EMPTY);
+			cur.error(
+				"expected end of input in `uuid` value".into(),
+				Span::new(cur.off, cur.slice.len()),
+			);
 		}
-
-		Ok(Value::Uuid(Uuid(uuid)))
+		uuid
 	} else {
-		expected(cur, "`uuid` value", ctx.place)
+		return expected(cur, "`uuid` value", ctx.place);
+	};
+	Ok(Value::Uuid(Uuid(uuid)))
+}
+fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if cur.test(BraceOpen) {
+		let raw = parse_builtin(cur, &COLOR_RAW_TYPEID, ctx)?;
+		let mut raw = raw.into_struct().unwrap();
+		let color = Color {
+			r: raw.take_field(FieldId(0)).unwrap().as_u8().unwrap_or(0),
+			g: raw.take_field(FieldId(1)).unwrap().as_u8().unwrap_or(0),
+			b: raw.take_field(FieldId(2)).unwrap().as_u8().unwrap_or(0),
+			a: raw.take_field(FieldId(3)).unwrap().as_u8().unwrap_or(0),
+		};
+		Ok(Value::Color(color))
+	} else if let Some(str) = cur.try_str() {
+		let mut cur = cur.enter_str(&str);
+		_ = cur.eat('#');
+		let r = parse_byte(&mut cur).ok_or(Error::InvalidValue)?;
+		let g = parse_byte(&mut cur).ok_or(Error::InvalidValue)?;
+		let b = parse_byte(&mut cur).ok_or(Error::InvalidValue)?;
+		let a = if cur.test(hex) {
+			parse_byte(&mut cur).ok_or(Error::InvalidValue)?
+		} else {
+			255
+		};
+		if !cur.is_end() {
+			cur.error(
+				"expected end of input in `color` value".into(),
+				Span::new(cur.off, cur.slice.len()),
+			);
+		}
+		Ok(Value::Color(Color { r, g, b, a }))
+	} else {
+		expected(cur, "`color` value", ctx.place)
 	}
+}
+fn parse_bint(cur: &mut Cursor) -> Result<Value, Error> {
+	todo!()
 }
 fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if let Some((typeid, _)) = parse_typespec(cur, ctx.scope) {
@@ -368,7 +410,7 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 		ItemId::BINT => todo!(),
 		ItemId::DEC => todo!(),
 		ItemId::UUID => parse_uuid(cur, ctx),
-		ItemId::COLOR => todo!(),
+		ItemId::COLOR => parse_color(cur, ctx),
 		id if id.value() >= 0xf000
 			&& let Some(item) = private_file().item_by_id(typeid.item()) =>
 		{
@@ -580,8 +622,7 @@ fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Err
 		return Ok(Value::None);
 	}
 
-	let specified =
-		try_parse_typespec(cur, ctx.scope, true, &mut |_, _| Continue(Metadata::new()));
+	let specified = parse_typespec(cur, ctx.scope);
 	let (typeid, ignore) = specified.as_ref().map_or((typeid, false), |(spec, span)| {
 		if !spec.is(typeid) {
 			let (exp, got) = (typeid.display(ctx.prov), spec.display(ctx.prov));
