@@ -11,7 +11,8 @@ use crate::{
 		error::ParseError,
 		str_cursor::{self, *},
 		tokens::{
-			Block, FloatKind, IntBase, Sign, Source, Span, StrKind, Token, TokenKind::*,
+			Block, FloatKind, IntBase, Sign, Source, Span, StrKind, Token,
+			TokenKind::{self, *},
 		},
 	},
 	utils::StrExt,
@@ -89,14 +90,16 @@ pub fn parse_digits(cur: &mut Cursor, dg: impl Matcher<str> + Copy) -> (u32, boo
 	}
 	(dg_count, has_dash)
 }
-fn parse_int(cur: &mut Cursor, tokens: &mut Vec<Token>, sign: Sign, start: usize) {
-	if sign == Sign::None {
-		cur.off -= 1;
-	}
+
+pub fn parse_int_base(cur: &mut Cursor, sign: Option<Sign>) -> Option<TokenKind> {
+	let sign = match sign {
+		Some(sign) => sign,
+		None if cur.try_char('-') => Sign::Neg,
+		None if cur.try_char('+') => Sign::Pos,
+		None => Sign::None,
+	};
+
 	let (base, has_dg, has_dash) = if cur.try_eat("0x").is_some() {
-		if cur.try_char('"') {
-			return parse_str(cur, StrLikeKind::Bytes, tokens, start);
-		}
 		let (has_dg, has_dash) = parse_digits(cur, hex);
 		(IntBase::Hex, has_dg, has_dash)
 	} else if cur.try_eat("0b").is_some() {
@@ -108,34 +111,52 @@ fn parse_int(cur: &mut Cursor, tokens: &mut Vec<Token>, sign: Sign, start: usize
 	};
 
 	if has_dg == 0 {
-		return;
+		return None;
 	}
+
+	Some(Int { base, sign, has_dash })
+}
+fn parse_int(cur: &mut Cursor, tokens: &mut Vec<Token>, sign: Sign, start: usize) {
+	if cur.try_eat("0x\"").is_some() {
+		return parse_str(cur, StrLikeKind::Bytes, tokens, start);
+	}
+	let Some(kind @ Int { base, has_dash, .. }) = parse_int_base(cur, Some(sign)) else {
+		return;
+	};
 
 	if base == IntBase::Dec && (cur.test('.') || cur.test('e') || cur.test('E')) {
 		return parse_float(cur, tokens, has_dash, start);
 	}
 
-	tokens.push(Token {
-		kind: Int { base, sign, has_dash },
-		span: Span::new(start, cur.off()),
-	});
+	tokens.push(Token { kind, span: Span::new(start, cur.off()) });
 }
+pub fn parse_float_base(cur: &mut Cursor, prev_stat: Option<bool>) -> Option<TokenKind> {
+	let (dg_count, mut has_dash) = match prev_stat {
+		Some(has_dash) => (0, has_dash),
+		None => {
+			cur.try_char('-') || cur.try_char('+');
+			if cur.test(dec) { parse_digits(cur, dec) } else { (0, false) }
+		}
+	};
 
-fn parse_float(
-	cur: &mut Cursor, tokens: &mut Vec<Token>, mut has_dash: bool, start: usize,
-) {
 	if cur.try_char('.') && (cur.test(dec) || cur.test('_')) {
 		has_dash |= parse_digits(cur, dec).1;
+	} else if dg_count == 0 {
+		cur.expected(dec.expected());
+		return None;
 	}
 	if cur.try_char('e') || cur.try_char('E') {
 		_ = cur.try_char('+') || cur.try_char('-');
 		has_dash |= parse_digits(cur, dec).1;
 	}
 
-	tokens.push(Token {
-		kind: Float { kind: FloatKind::Normal, has_dash },
-		span: Span::new(start, cur.off()),
-	});
+	Some(Float { kind: FloatKind::Normal, has_dash })
+}
+
+fn parse_float(cur: &mut Cursor, tokens: &mut Vec<Token>, has_dash: bool, start: usize) {
+	if let Some(kind) = parse_float_base(cur, Some(has_dash)) {
+		tokens.push(Token { kind, span: Span::new(start, cur.off()) });
+	}
 }
 
 fn handle_sign(cur: &mut Cursor, char: char, tokens: &mut Vec<Token>, start: usize) {
@@ -247,7 +268,10 @@ pub fn tokenize(
 			'a'..='z' | 'A'..='Z' | '_' => parse_ident(cur, &mut tokens),
 
 			'+' | '-' => handle_sign(cur, char, &mut tokens, start),
-			'0'..='9' => parse_int(cur, &mut tokens, Sign::None, start),
+			'0'..='9' => {
+				cur.off -= 1;
+				parse_int(cur, &mut tokens, Sign::None, start)
+			}
 			'.' => {
 				cur.off -= 1;
 				parse_float(cur, &mut tokens, false, start);

@@ -16,7 +16,7 @@ use crate::{
 			Block, IntBase, Sign, Source, StrKind, Token, TokenKind, TokenTag, Tokens,
 		},
 	},
-	utils::VecLike,
+	utils::{StrExt, VecLike},
 };
 pub use TokenTag::*;
 pub use gramex::cursor::Cursor as _;
@@ -317,8 +317,7 @@ pub(crate) fn parse_int(
 
 	let dg_start =
 		if sign != Sign::None { 1 } else { 0 } + if base != IntBase::Dec { 2 } else { 0 };
-	let digits = &cur.src.source_of(span)[dg_start..];
-	let digits = if has_dash { &digits.replace('_', "") } else { digits };
+	let digits = &cur.src.source_of(span)[dg_start..].remove_all("_", has_dash);
 	let is_neg = sign == Sign::Neg;
 
 	let Some(mag) = u64::from_str_radix(digits, radix).ok().filter(|&mag| {
@@ -390,8 +389,7 @@ fn parse_unicode_escape(cur: &mut StrCursor, start: usize) -> Result<char, ()> {
 		return Err(());
 	}
 	let code = cur.src.source_of(Span::new(start + 3, code_end));
-	let code = if has_dash { &code.replace('_', "") } else { code };
-	let code = u32::from_str_radix(code, 16).unwrap();
+	let code = u32::from_str_radix(&code.remove_all("_", has_dash), 16).unwrap();
 	let Some(code) = char::from_u32(code) else {
 		cur.error("invalid unicode escape".into(), span);
 		return Err(());

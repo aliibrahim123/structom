@@ -1,17 +1,19 @@
 use core::{ops::ControlFlow::Continue, str::FromStr};
 
-use alloc_crate::{format, vec::Vec};
+use alloc_crate::{boxed::Box, format, vec::Vec};
 use gramex::str::hex;
 
 #[cfg(feature = "rich-bitfield")]
 use crate::decl::rich::BitField;
 #[cfg(feature = "rich-unitfield")]
 use crate::decl::rich::UnitField;
+#[cfg(feature = "rich-bint")]
+use crate::parse::tokenize::parse_int_base;
 use crate::{
 	decl::{
 		DeclProv,
 		items::{Body, DeclFileBuilder, Field, FieldId, Fields, ItemId, TypeId, Union},
-		private::{COLOR_RAW_TYPEID, private_file},
+		private::{COLOR_RAW_TYPEID, DEC_RAW_TYPEID, private_file},
 		provider::LocalScope,
 		rich::{Form, Metadata, RichNotation},
 	},
@@ -21,10 +23,16 @@ use crate::{
 		head::Scope,
 		str_cursor::Cursor as StrCursor,
 		token_cursor::*,
+		tokenize::parse_float_base,
 		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
-	value::{Color, Float, Int, Struct, Uint, Uuid, Value},
+	utils::StrExt,
+	value::{Bint, Color, Dec, Float, Int, Struct, Uint, Uuid, Value},
 };
+#[cfg(feature = "rich-dec")]
+pub use bigdecimal::BigDecimal;
+#[cfg(feature = "rich-bint")]
+pub use num_bigint::BigInt;
 
 pub fn parse_value(
 	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, prov: &dyn DeclProv,
@@ -191,8 +199,7 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, E
 		(FloatKind::Nan, ItemId::F64) => Value::Float(Float::F64_NAN),
 		_ => {
 			let src = cur.src.source_of(span);
-			let raw = if has_dash { &src.replace('_', "") } else { src };
-			let Ok(value) = f64::from_str(raw) else {
+			let Ok(value) = f64::from_str(&src.remove_all("_", has_dash)) else {
 				cur.error(format!("invalid {expected_value} `{src}`"), span);
 				return Err(Error::InvalidValue);
 			};
@@ -210,7 +217,7 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, E
 }
 fn parse_str(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
 	match cur.try_str() {
-		Some(str) => Ok(Value::Str(str.val.into_owned().into())),
+		Some(str) => Ok(Value::Str(str.val.into())),
 		None => expected(cur, "`str` value", place),
 	}
 }
@@ -303,10 +310,10 @@ fn parse_byte(cur: &mut StrCursor) -> Option<u8> {
 	Some(dg1 << 4 | dg2)
 }
 fn parse_uuid(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
-	let uuid: [u8; 16] = if cur.test(Bytes) | cur.test(BracketOpen) {
+	let uuid = if cur.test(Bytes) | cur.test(BracketOpen) {
 		parse_list(cur, &TypeId::U8, Some(16), ctx)?
-			.try_into()
-			.map_err(|_| Error::InvalidValue)?
+			.into_type::<[u8; 16]>()
+			.ok_or(Error::InvalidValue)?
 	} else if let Some(str) = cur.try_str() {
 		let mut cur = cur.enter_str(&str);
 		let mut uuid = [0u8; 16];
@@ -361,8 +368,80 @@ fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 		expected(cur, "`color` value", ctx.place)
 	}
 }
-fn parse_bint(cur: &mut Cursor) -> Result<Value, Error> {
-	todo!()
+fn parse_bint(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if cur.test(Bytes) | cur.test(BracketOpen) {
+		let value = parse_list(cur, &TypeId::U8, Some(16), ctx)?;
+		Ok(Value::Bint(Bint(value.try_into().unwrap())))
+	} else if let Some(str) = cur.try_str() {
+		#[cfg(feature = "rich-bint")]
+		return {
+			let mut cur = cur.enter_str(&str);
+			let start = cur.off;
+			let Some(TokenKind::Int { base, has_dash, .. }) =
+				parse_int_base(&mut cur, None)
+			else {
+				return Err(Error::InvalidValue);
+			};
+			let raw = &cur.slice[start..cur.off].remove_all("_", has_dash);
+			let nb = BigInt::parse_bytes(raw.as_bytes(), base.as_nb()).unwrap();
+			if !cur.is_end() {
+				cur.error(
+					"expected end of input in `bint` value".into(),
+					Span::new(cur.off, cur.slice.len()),
+				);
+			}
+			Ok(Value::Bint(Bint(nb.to_signed_bytes_le())))
+		};
+		#[cfg(not(feature = "rich-bint"))]
+		return Ok(Value::Str(str.val.into()));
+	} else {
+		expected(cur, "`bint` value", ctx.place)
+	}
+}
+
+fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if cur.test(BraceOpen) {
+		let raw = parse_builtin(cur, &DEC_RAW_TYPEID, ctx)?;
+		let mut raw = raw.into_struct().unwrap();
+		let dec = Dec {
+			exp: raw.take_field(FieldId(0)).unwrap().as_i32().unwrap_or(0),
+			mant: raw.take_field(FieldId(0)).unwrap().into_bint().unwrap_or_default(),
+		};
+		Ok(Value::Dec(Box::new(dec)))
+	} else if let Some(str) = cur.try_str() {
+		#[cfg(feature = "rich-dec")]
+		return {
+			let mut cur = cur.enter_str(&str);
+			let start = cur.off;
+			let Some(TokenKind::Float { has_dash, .. }) =
+				parse_float_base(&mut cur, None)
+			else {
+				return Err(Error::InvalidValue);
+			};
+			let raw = &cur.slice[start..cur.off].remove_all("_", has_dash);
+			let Some((exp, mant)) = BigDecimal::from_str(&raw).ok().and_then(|nb| {
+				let (mant, scale) = nb.into_bigint_and_exponent();
+				Some((
+					scale.checked_neg().and_then(|e| i32::try_from(e).ok())?,
+					Bint(mant.to_signed_bytes_le()),
+				))
+			}) else {
+				cur.error(format!("invalid `dec` value `{str}`"), str.span);
+				return Err(Error::InvalidValue);
+			};
+			if !cur.is_end() {
+				cur.error(
+					"expected end of input in `dec` value".into(),
+					Span::new(cur.off, cur.slice.len()),
+				);
+			}
+			Ok(Value::Dec(Box::new(Dec { exp, mant })))
+		};
+		#[cfg(not(feature = "rich-dec"))]
+		return Ok(Value::Str(str.val.into()));
+	} else {
+		expected(cur, "`dec` value", ctx.place)
+	}
 }
 fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if let Some((typeid, _)) = parse_typespec(cur, ctx.scope) {
@@ -407,8 +486,8 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 		}
 		ItemId::INST => todo!(),
 		ItemId::DUR => todo!(),
-		ItemId::BINT => todo!(),
-		ItemId::DEC => todo!(),
+		ItemId::BINT => parse_bint(cur, ctx),
+		ItemId::DEC => parse_dec(cur, ctx),
 		ItemId::UUID => parse_uuid(cur, ctx),
 		ItemId::COLOR => parse_color(cur, ctx),
 		id if id.value() >= 0xf000

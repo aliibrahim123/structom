@@ -1,15 +1,17 @@
-use core::num::NonZeroU16;
-
-use alloc_crate::vec::Vec;
+use alloc_crate::{borrow::Cow, vec::Vec};
 use thin_vec::ThinVec;
 
 pub trait StrExt {
 	fn char_at(&self, ind: usize) -> Option<char>;
+	fn remove_all(&self, remove: &str, hint: bool) -> Cow<str>;
 }
 
 impl StrExt for str {
 	fn char_at(&self, ind: usize) -> Option<char> {
 		self.get(ind..)?.chars().next()
+	}
+	fn remove_all(&self, remove: &str, hint: bool) -> Cow<str> {
+		if hint { Cow::Owned(self.replace(remove, "")) } else { Cow::Borrowed(self) }
 	}
 }
 

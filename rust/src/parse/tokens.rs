@@ -74,6 +74,15 @@ pub enum IntBase {
 	Bin,
 	Hex,
 }
+impl IntBase {
+	pub fn as_nb(self) -> u32 {
+		match self {
+			Self::Dec => 10,
+			Self::Bin => 2,
+			Self::Hex => 16,
+		}
+	}
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sign {
