@@ -1340,7 +1340,7 @@ The `inst` type represents an instant in time, measured in nanoseconds since the
 
 `inst` is composed in its raw form of 2 fields: `secs` seconds plus `nanos` nanoseconds since the Unix epoch.
 
-`inst` has a rich notation of a full [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) date time string, normalized to UTC, with expanded years, no leap second, and max of 9 fractional digits.
+`inst` has a rich notation of a full [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) date time string, normalized to UTC, with expanded years, space as date time separator, no leap second, and max of 9 fractional digits.
 
 #### Example
 

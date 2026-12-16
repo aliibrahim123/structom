@@ -14,7 +14,7 @@ doctest = true
 [dependencies]
 hashbrown = { version = "0.17.1",  }
 compact_str = { version = "0.10.0", default-features = false }
-gramex = { version = "0.2.10", features = [
+gramex = { version = "0.2.11", features = [
 	"str",
 	"macros",
 ], default-features = false, optional = true }
