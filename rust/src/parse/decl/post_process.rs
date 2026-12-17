@@ -112,16 +112,15 @@ fn parse_bitfield_field(
 	let Some(name) = cur.ident() else { return None };
 	_ = cur.eat(Colon);
 
-	let (type_, type_span) = if let Some((val, _, _)) =
-		cur.try_int("bitfield field size", 1, u16::MAX as u64)
-	{
-		(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
-	} else {
-		base::parse_typespec(cur, scope, false, &mut |cur, scope| {
-			Continue(directiveless_meta(cur, scope))
-		})
-		.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
-	};
+	let (type_, type_span) =
+		if let Some((val, _, _)) = cur.try_int(&"bitfield field size", 1, 64) {
+			(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
+		} else {
+			base::parse_typespec(cur, scope, false, &mut |cur, scope| {
+				Continue(directiveless_meta(cur, scope))
+			})
+			.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
+		};
 
 	if !skip {
 		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, prov)) {
@@ -166,7 +165,7 @@ fn resolve_bitfield(
 	cur.off = body_off.into();
 	let Some((bitfield, has_size, size)) = cur.delim(Block::Paren, |cur| {
 		let has_size = cur.test(Int);
-		let size = match cur.int("bitfield size", 0, u16::MAX as u64) {
+		let size = match cur.int(&"bitfield size", 0, u16::MAX as u64) {
 			Some((val, _, _)) => val as u16,
 			None => rich_notation(file, owner).caps.bitfield_size,
 		};

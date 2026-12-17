@@ -1,3 +1,5 @@
+use core::ops::{BitAnd, BitOr, Shl, Shr};
+
 use alloc_crate::{borrow::Cow, vec::Vec};
 use thin_vec::ThinVec;
 

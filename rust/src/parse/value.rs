@@ -3,7 +3,10 @@ use core::fmt::Write;
 use core::{ops::ControlFlow::Continue, str::FromStr};
 
 #[cfg(feature = "rich-bitfield")]
-use crate::decl::rich::BitField;
+use crate::decl::{
+	resolve_item,
+	rich::{BitField, BitFieldTarget, BitFieldType},
+};
 #[cfg(feature = "rich-bint")]
 use crate::parse::tokenize::parse_int_base;
 use crate::{
@@ -31,7 +34,15 @@ use crate::{
 	decl::{items::builtin_name, rich::UnitField},
 	parse::token_cursor,
 };
-use alloc_crate::{boxed::Box, format, vec::Vec};
+#[cfg(feature = "rich-bitfield")]
+use alloc_crate::prelude::v1::vec;
+use alloc_crate::{
+	borrow::Cow,
+	boxed::Box,
+	format,
+	string::{String, ToString},
+	vec::Vec,
+};
 #[cfg(feature = "rich-dec")]
 pub use bigdecimal::BigDecimal;
 use gramex::str::{dec, hex};
@@ -632,7 +643,9 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 		id if id.value() >= 0xf000
 			&& let Some(item) = private_file().item_by_id(typeid.item()) =>
 		{
-			parse_fields(cur, typeid, item.as_struct().unwrap().as_fields().unwrap(), ctx)
+			let fields = item.as_struct().unwrap().as_fields().unwrap();
+			let target = || typeid.display(ctx.prov).to_string();
+			parse_fields(cur, typeid, fields, &target, ctx)
 		}
 		_ => unresolved_type(cur, typeid, ctx),
 	}
@@ -650,10 +663,11 @@ fn add_field(
 	}
 }
 fn parse_fields(
-	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, ctx: Ctx,
+	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, target: &dyn Fn() -> String,
+	ctx: Ctx,
 ) -> Result<Value, Error> {
 	if !cur.test(BraceOpen) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
-		let exp = format!("`{}` value", typeid.display(ctx.prov));
+		let exp = format!("`{}` value", target());
 		return expected(cur, &exp, ctx.place);
 	}
 	let mut struct_ = Struct::for_(fields);
@@ -670,10 +684,7 @@ fn parse_fields(
 		}
 		let Some(name) = cur.ident() else { return None };
 		let Some(field) = fields.field_by_name(name.val) else {
-			let msg = format!(
-				"struct `{}` doesnt contains \"{name}\" field",
-				typeid.display(ctx.prov)
-			);
+			let msg = format!("`{}` doesnt contains \"{name}\" field", target());
 			cur.error(msg, name.span);
 			return None;
 		};
@@ -705,11 +716,135 @@ fn parse_fields(
 
 	Ok(Value::Struct(struct_))
 }
+
+#[cfg(feature = "rich-bitfield")]
+fn write_bit_field(base: &mut Value, value: u64, offset: u16) {
+	match base {
+		Value::Uint(Uint::U8(base)) => *base |= (value << offset) as u8,
+		Value::Uint(Uint::U16(base)) => *base |= (value << offset) as u16,
+		Value::Uint(Uint::U32(base)) => *base |= (value << offset) as u32,
+		Value::Uint(Uint::U64(base)) => *base |= value << offset,
+		Value::Bytes(bytes) => {
+			let mut ind = (offset / 8) as usize;
+			bytes[ind] |= (value << offset % 8) as u8;
+			let mut rem = value >> (8 - offset % 8);
+			while rem != 0 {
+				ind += 1;
+				bytes[ind] |= rem as u8;
+				rem >>= 8;
+			}
+		}
+		_ => unreachable!(),
+	}
+}
+#[cfg(feature = "rich-bitfield")]
+fn get_bit_field(value: &Value, offset: u16) -> bool {
+	match value {
+		Value::Uint(Uint::U8(base)) => *base >> offset & 1 == 1,
+		Value::Uint(Uint::U16(base)) => *base >> offset & 1 == 1,
+		Value::Uint(Uint::U32(base)) => *base >> offset & 1 == 1,
+		Value::Uint(Uint::U64(base)) => *base >> offset & 1 == 1,
+		Value::Bytes(bytes) => bytes[offset as usize / 8] >> offset % 8 & 1 == 1,
+		_ => unreachable!(),
+	}
+}
+#[cfg(feature = "rich-bitfield")]
+fn parse_bitfield_value(
+	cur: &mut Cursor, offset: u16, type_: &BitFieldType, base: &mut Value,
+	specified: &mut Value, ctx: Ctx,
+) {
+	let value = match type_ {
+		BitFieldType::Atomic(size) => {
+			let kind = core::fmt::from_fn(|f| write!(f, "`{size}` bit field"));
+			let max =
+				if size.get() == 64 { u64::MAX } else { 2u64.pow(size.get() as u32) - 1 };
+			let Some(nb) = cur.int(&kind, 0, max) else { return };
+			nb.0
+		}
+		BitFieldType::Typed(typeid) => {
+			let Some(item) =
+				ctx.prov.get_file(typeid.ns()).and_then(|f| f.item_by_id(typeid.item))
+			else {
+				cur.error(
+					format!("unresolved type `{}`", typeid.display(ctx.prov)),
+					cur.span_here(),
+				);
+				return;
+			};
+			let bitfield = item.rich_notation().as_bitfield().unwrap();
+			parse_entry_typespec(cur, typeid, ctx);
+			if let Some(union) = item.as_union() {
+				_ = cur.eat(Dot);
+				let Some(var) = cur.ident() else { return };
+				let Some(def) = union.variant_by_name(var.val) else {
+					let msg = format!(
+						"union `{}` doesnt contains \"{var}\" variant`",
+						typeid.display(ctx.prov)
+					);
+					cur.error(msg, var.span);
+					return;
+				};
+				def.tag().value() as u64
+			} else {
+				let target = || typeid.display(ctx.prov).to_string();
+				parse_bitfield_struct(
+					cur, bitfield, offset, base, specified, &target, ctx,
+				);
+				return;
+			}
+		}
+	};
+	write_bit_field(specified, 1, offset);
+	write_bit_field(base, value, offset);
+}
+#[cfg(feature = "rich-bitfield")]
+fn parse_bitfield_struct(
+	cur: &mut Cursor, bitfield: &BitField, offset: u16, value: &mut Value,
+	specified: &mut Value, target: &dyn Fn() -> String, ctx: Ctx,
+) {
+	let start = cur.span_here();
+	cur.delim_list::<(), ()>(Block::Brace, |cur| {
+		let Some(field) = cur.ident() else { return None };
+		let Some(def) = bitfield.field_by_name(field.val) else {
+			cur.error(
+				format!("`{}` doesnt contain \"{field}\" field", target()),
+				field.span,
+			);
+			return Some(());
+		};
+		let offset = offset + def.offset();
+		if get_bit_field(value, offset) {
+			cur.error(format!("field \"{field}\" specified multiple times"), field.span);
+		} else {
+			parse_bitfield_value(cur, offset, def.type_(), value, specified, ctx);
+		}
+		Some(())
+	});
+	if bitfield.fields_iter().any(|f| !get_bit_field(specified, offset + f.offset())) {
+		cur.error("not all fields are specified".into(), start.join(cur.prev().span));
+	}
+}
 #[cfg(feature = "rich-bitfield")]
 fn parse_bitfield(
-	cur: &mut Cursor, bitfield: &BitField, ctx: Ctx,
+	cur: &mut Cursor, bitfield: &BitField, target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
-	todo!()
+	if !cur.test(BraceOpen) {
+		return expected(cur, &format!("`{}` value", target()), ctx.place);
+	}
+	let mut value = match (bitfield.target, bitfield.size()) {
+		(BitFieldTarget::Uint, 8) => Value::Uint(Uint::U8(0)),
+		(BitFieldTarget::Uint, 16) => Value::Uint(Uint::U16(0)),
+		(BitFieldTarget::Uint, 32) => Value::Uint(Uint::U32(0)),
+		(BitFieldTarget::Uint, 64) => Value::Uint(Uint::U64(0)),
+		(BitFieldTarget::Arr, n) => Value::Bytes(vec![0; n as usize / 8]),
+		(BitFieldTarget::Union, _) => {
+			return expected(cur, &format!("`{}` value", target()), ctx.place);
+		}
+		_ => unreachable!(),
+	};
+	let mut specified = value.clone();
+	parse_bitfield_struct(cur, bitfield, 0, &mut value, &mut specified, target, ctx);
+	Ok(value)
 }
 
 #[cfg(feature = "rich-unitfield")]
@@ -842,10 +977,10 @@ fn parse_unitfield_number(
 }
 #[cfg(feature = "rich-unitfield")]
 fn parse_unitfield(
-	cur: &mut Cursor, unitfield: &UnitField, typeid: &TypeId, ctx: Ctx,
+	cur: &mut Cursor, unitfield: &UnitField, target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
 	let Some(str) = cur.try_str() else {
-		let exp = format!("`{}` value", typeid.display(ctx.prov));
+		let exp = format!("`{}` value", target());
 		return expected(cur, &exp, ctx.place);
 	};
 	let unit_type = unitfield.unit_type;
@@ -871,7 +1006,7 @@ fn parse_unitfield(
 		cur.skip_ws();
 		if !cur.is_end() {
 			cur.error(
-				format!("expected end of input in `{}` value", typeid.display(ctx.prov)),
+				format!("expected end of input in `{}` value", target()),
 				Span::new(cur.off, cur.slice.len()),
 			);
 		}
@@ -913,23 +1048,21 @@ fn parse_unitfield(
 }
 fn parse_rich(
 	cur: &mut Cursor, rich_notation: &RichNotation, value: Result<Value, Error>,
-	typeid: &TypeId, ctx: Ctx,
+	target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
 	match value {
 		Ok(value) => Ok(value),
 		Err(Error::InvalidValue) => Err(Error::InvalidValue),
 		Err(_) => match rich_notation.form() {
 			#[cfg(feature = "rich-bitfield")]
-			Some(Form::BitField(bitfield)) => parse_bitfield(cur, bitfield, ctx),
+			Some(Form::BitField(bitfield)) => parse_bitfield(cur, bitfield, target, ctx),
 			#[cfg(feature = "rich-unitfield")]
-			Some(Form::UnitField(bitfield)) => parse_unitfield(cur, bitfield, typeid, ctx),
+			Some(Form::UnitField(bitfield)) => parse_unitfield(cur, bitfield, target, ctx),
 			Some(Form::Reader(reader)) => {
 				let start = cur.span_here();
 				reader.call(parse_any(cur, ctx)?).map_err(|err| {
-					let msg = format!(
-						"while parsing through `{}` reader: {err}",
-						typeid.display(ctx.prov)
-					);
+					let msg =
+						format!("while parsing through `{}` reader: {err}", target());
 					cur.error(msg, start.join(cur.prev().span));
 					Error::InvalidValue
 				})
@@ -940,18 +1073,18 @@ fn parse_rich(
 }
 fn parse_body(
 	cur: &mut Cursor, body: &Body, rich_notation: &RichNotation, typeid: &TypeId,
-	ctx: Ctx,
+	target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
 	let new_ctx =
 		if rich_notation.is_rich() { ctx.with_place(Place::RichRaw) } else { ctx };
 	let value = match body {
-		Body::Fields(fields) => parse_fields(cur, typeid, fields, new_ctx),
+		Body::Fields(fields) => parse_fields(cur, typeid, fields, target, new_ctx),
 		Body::Tagged(inner) => {
 			parse_base(cur, &inner.resolve_params(typeid.params()), new_ctx)
 		}
 	};
 	if rich_notation.is_rich() {
-		parse_rich(cur, rich_notation, value, typeid, ctx)
+		parse_rich(cur, rich_notation, value, target, ctx)
 	} else {
 		value
 	}
@@ -971,7 +1104,8 @@ fn parse_variant(
 	};
 
 	if let Some(body) = var.body() {
-		parse_body(cur, body, var.rich_notation(), typeid, ctx)
+		let target = || format!("{}.{}", typeid.display(ctx.prov), var.name());
+		parse_body(cur, body, var.rich_notation(), typeid, &target, ctx)
 	} else {
 		Ok(Value::None)
 	}
@@ -984,6 +1118,7 @@ fn parse_base<'a>(
 	if typeid.is_builtin() {
 		parse_builtin(cur, typeid, ctx)
 	} else {
+		let target = || typeid.display(ctx.prov).to_string();
 		let Some(item) =
 			prov.get_file(typeid.ns()).and_then(|file| file.item_by_id(typeid.item()))
 		else {
@@ -991,11 +1126,11 @@ fn parse_base<'a>(
 		};
 		let rich_not = item.rich_notation();
 		if let Some(body) = item.as_struct() {
-			parse_body(cur, body, rich_not, typeid, ctx)
+			parse_body(cur, body, rich_not, typeid, &target, ctx)
 		} else if let Some(union) = item.as_union() {
 			let dot = cur.eat(Dot).is_ok();
 			if !dot && rich_not.is_rich() {
-				return parse_rich(cur, rich_not, Err(Error::MismatchType), typeid, ctx);
+				return parse_rich(cur, rich_not, Err(Error::MismatchType), &target, ctx);
 			}
 			parse_variant(cur, union, typeid, ctx)
 		} else {
@@ -1007,6 +1142,23 @@ fn parse_base<'a>(
 			return Err(Error::InvalidValue);
 		}
 	}
+}
+
+fn parse_entry_typespec<'a>(
+	cur: &mut Cursor, typeid: &'a TypeId, ctx: Ctx,
+) -> (Cow<'a, TypeId>, bool) {
+	parse_typespec(cur, ctx.scope).map_or(
+		(Cow::Borrowed(typeid), false),
+		|(spec, span)| {
+			if !spec.is(typeid) {
+				let (exp, got) = (typeid.display(ctx.prov), spec.display(ctx.prov));
+				cur.error(format!("expected `{exp}`, got `{got}`"), span);
+				(Cow::Owned(spec), true)
+			} else {
+				(Cow::Owned(spec), false)
+			}
+		},
+	)
 }
 
 fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
@@ -1034,18 +1186,9 @@ fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Err
 		return Ok(Value::None);
 	}
 
-	let specified = parse_typespec(cur, ctx.scope);
-	let (typeid, ignore) = specified.as_ref().map_or((typeid, false), |(spec, span)| {
-		if !spec.is(typeid) {
-			let (exp, got) = (typeid.display(ctx.prov), spec.display(ctx.prov));
-			cur.error(format!("expected `{exp}`, got `{got}`"), *span);
-			(spec, true)
-		} else {
-			(spec, false)
-		}
-	});
+	let (typeid, ignore) = parse_entry_typespec(cur, typeid, ctx);
 
-	match parse_base(cur, typeid, ctx) {
+	match parse_base(cur, &typeid, ctx) {
 		Ok(_) if ignore => Err(Error::MismatchType),
 		Ok(value) => Ok(value),
 		Err(err) => Err(err),

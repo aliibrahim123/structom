@@ -1502,7 +1502,7 @@ It can be attached to [structs](#tagged-struct) and [variants](#unions) that tag
 It also takes the layout as a `map<ident, int | type_spec>` of field identifiers and their types, which can be:
 
 - `bool` for 1-bit fields.
-- atomic fields, with the bit size given by an integer literal.
+- atomic fields, with the bit size given by an integer literal, max 64 bit.
 - Nested bit fields, specified by a type specifier.
 - Unions whose variants are all unit variants, specified by a type specifier and encoded as a tag field.
 

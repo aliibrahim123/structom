@@ -126,17 +126,18 @@ pub enum NotationError {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BitFieldAllow {
+pub(crate) enum BitFieldTarget {
 	#[default]
-	No,
-	Yes,
-	ForUnion,
+	None,
+	Uint,
+	Arr,
+	Union,
 }
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RichCapabilities {
 	#[cfg(feature = "rich-bitfield")]
-	pub(crate) allow_bitfield: BitFieldAllow,
+	pub(crate) bitfield_target: BitFieldTarget,
 	#[cfg(feature = "rich-bitfield")]
 	pub(crate) bitfield_size: u16,
 	#[cfg(feature = "rich-unitfield")]
@@ -174,12 +175,12 @@ impl RichNotation {
 	pub fn add_bitfield(
 		&mut self, mut bitfield: BitField, fit_container: bool,
 	) -> Result<(), (BitField, NotationError)> {
-		if self.caps.allow_bitfield == BitFieldAllow::No {
+		if self.caps.bitfield_target == BitFieldTarget::None {
 			return Err((bitfield, NotationError::Disallowed));
 		}
 		if bitfield.size > self.caps.bitfield_size
 			|| !bitfield.fields().is_empty()
-				&& self.caps.allow_bitfield == BitFieldAllow::ForUnion
+				&& self.caps.bitfield_target == BitFieldTarget::Union
 		{
 			return Err((bitfield, NotationError::Invalid));
 		}
@@ -189,6 +190,7 @@ impl RichNotation {
 		if fit_container {
 			bitfield.size = self.caps.bitfield_size;
 		}
+		bitfield.target = self.caps.bitfield_target;
 		self.form = Some(Box::new(Form::BitField(bitfield)));
 		Ok(())
 	}
@@ -246,26 +248,26 @@ pub(crate) enum RichTarget<'a> {
 fn set_bitfield_caps(target: RichTarget, caps: &mut RichCapabilities) {
 	match target {
 		RichTarget::Body(Body::Tagged(typeid)) if typeid.is_builtin() => {
-			(caps.allow_bitfield, caps.bitfield_size) = match typeid.item() {
-				ItemId::U8 => (BitFieldAllow::Yes, 8),
-				ItemId::U16 => (BitFieldAllow::Yes, 16),
-				ItemId::U32 => (BitFieldAllow::Yes, 32),
-				ItemId::U64 => (BitFieldAllow::Yes, 64),
+			(caps.bitfield_target, caps.bitfield_size) = match typeid.item() {
+				ItemId::U8 => (BitFieldTarget::Uint, 8),
+				ItemId::U16 => (BitFieldTarget::Uint, 16),
+				ItemId::U32 => (BitFieldTarget::Uint, 32),
+				ItemId::U64 => (BitFieldTarget::Uint, 64),
 				ItemId::ARR if typeid.params()[0] == TypeId::U8 => {
 					let len = typeid.params()[1].item().value();
 					if len <= 256 {
-						(BitFieldAllow::Yes, len * 8)
+						(BitFieldTarget::Arr, len * 8)
 					} else {
-						(BitFieldAllow::No, 0)
+						(BitFieldTarget::None, 0)
 					}
 				}
-				_ => (BitFieldAllow::No, 0),
+				_ => (BitFieldTarget::None, 0),
 			}
 		}
 		RichTarget::Union(union)
 			if union.variants().iter().all(|var| var.body().is_none()) =>
 		{
-			caps.allow_bitfield = BitFieldAllow::ForUnion;
+			caps.bitfield_target = BitFieldTarget::Union;
 			caps.bitfield_size = union.tag_type().bits() as u16;
 		}
 		_ => {}
@@ -333,13 +335,12 @@ pub enum BitFieldType {
 pub struct BitFieldField {
 	name: CompactString,
 	id: FieldId,
+	offset: u16,
+	size: u16,
 	type_: BitFieldType,
 }
 #[cfg(feature = "rich-bitfield")]
 impl BitFieldField {
-	fn new(name: CompactString, id: FieldId, type_: BitFieldType) -> Self {
-		Self { name, id, type_ }
-	}
 	pub fn name(&self) -> &str {
 		&self.name
 	}
@@ -349,12 +350,19 @@ impl BitFieldField {
 	pub fn type_(&self) -> &BitFieldType {
 		&self.type_
 	}
+	pub fn size(&self) -> u16 {
+		self.size
+	}
+	pub fn offset(&self) -> u16 {
+		self.offset
+	}
 }
 
 #[cfg(feature = "rich-bitfield")]
 #[derive(Debug, Clone)]
 pub struct BitField {
 	size: u16,
+	pub(crate) target: BitFieldTarget,
 	top: u16,
 	fields: Vec<BitFieldField>,
 }
@@ -362,7 +370,7 @@ pub struct BitField {
 #[cfg(feature = "rich-bitfield")]
 impl BitField {
 	pub fn new(size: u16) -> Self {
-		Self { size, top: 0, fields: Vec::new() }
+		Self { size, top: 0, target: BitFieldTarget::None, fields: Vec::new() }
 	}
 	pub fn add(
 		&mut self, name: &str, type_: BitFieldType, prov: &dyn DeclProv,
@@ -395,9 +403,10 @@ impl BitField {
 			return Err(AssignError::FullCapacity);
 		}
 
+		let offset = self.top;
 		self.top += size;
 		let id = FieldId(self.fields.len() as u16);
-		self.fields.push(BitFieldField::new(name, id, type_));
+		self.fields.push(BitFieldField { name, id, type_, offset, size });
 		Ok(id)
 	}
 	pub fn size(&self) -> u16 {

@@ -52,7 +52,7 @@ pub fn tag_only_meta(cur: &mut Cursor) -> Option<(u16, Span)> {
 			return tag;
 		}
 		if cur.test(Int) {
-			if let Some((mag, _, span)) = cur.try_int("item id", 0, u16::MAX as u64) {
+			if let Some((mag, _, span)) = cur.try_int(&"item id", 0, u16::MAX as u64) {
 				tag = (!skip).then_some((mag as u16, span)).or(tag)
 			}
 		} else {
@@ -88,7 +88,7 @@ pub fn get_metadata_tag(
 	{
 		if dir == Directive::Tag {
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
-			if let Some((mag, _, span)) = cur.try_int(kind, 0, u16::MAX as u64) {
+			if let Some((mag, _, span)) = cur.try_int(&kind, 0, u16::MAX as u64) {
 				tag = Some((mag as u16, span))
 			}
 		} else {
@@ -131,7 +131,7 @@ pub fn collect_directives<'src>(
 		match directive {
 			Tag => {
 				check_multiple_directive(cur, dirs.tag.is_some(), "tag", span);
-				if let Some((mag, _, span)) = cur.try_int(tag_kind, 0, tag_max) {
+				if let Some((mag, _, span)) = cur.try_int(&tag_kind, 0, tag_max) {
 					dirs.tag = Some((mag, span))
 				}
 			}

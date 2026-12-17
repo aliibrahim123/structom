@@ -229,7 +229,7 @@ fn parse_arr_typespec(cur: &mut Cursor, scope: &Scope, head: head_type!()) -> Ty
 	let typeid = cur.delim(Block::Angle, |cur| {
 		let (item, _) = parse_typespec(cur, scope, false, head)?;
 		cur.eat(Comma).ok()?;
-		let nb = cur.int("`arr` length", 1, u16::MAX as u64)?.0;
+		let nb = cur.int(&"`arr` length", 1, u16::MAX as u64)?.0;
 		Some(TypeId::arr(item, NonZeroU16::new(nb as u16).unwrap()))
 	});
 	typeid.unwrap_or(TypeId::ANY)

@@ -142,11 +142,13 @@ impl<'src> Cursor<'src, '_> {
 		}
 	}
 	pub fn try_int(
-		&mut self, kind: &str, min: i64, max: u64,
+		&mut self, kind: &dyn Display, min: i64, max: u64,
 	) -> Option<(u64, bool, Span)> {
 		self.try_eat(Int).and_then(|token| parse_int(token, kind, min, max, self))
 	}
-	pub fn int(&mut self, kind: &str, min: i64, max: u64) -> Option<(u64, bool, Span)> {
+	pub fn int(
+		&mut self, kind: &dyn Display, min: i64, max: u64,
+	) -> Option<(u64, bool, Span)> {
 		self.eat(Int).ok().and_then(|token| parse_int(token, kind, min, max, self))
 	}
 	pub fn comma_unless_end(&mut self) {
@@ -324,7 +326,7 @@ impl LocalCursor for StrCursor<'_, '_> {
 	}
 }
 pub(crate) fn parse_int(
-	token: Token, kind: &str, min: i64, max: u64, cur: &mut impl LocalCursor,
+	token: Token, kind: &dyn Display, min: i64, max: u64, cur: &mut impl LocalCursor,
 ) -> Option<(u64, bool, Span)> {
 	let Token { kind: TokenKind::Int { base, has_dash, sign }, span } = token else {
 		unreachable!()
