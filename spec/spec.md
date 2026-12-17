@@ -1353,15 +1353,12 @@ inst { secs: 946684800, nanos: 123456789 }
 ## `dur`
 
 ```structom
-#fixed struct dur {
-	secs: i64,
-	nanos: u32,
-}
+struct dur(i64)
 ```
 
 ![dur typeid](./dur_typeid.svg)
 
-The `dur` type represents a duration of time in nanoseconds.
+The `dur` type represents a duration of time in microseconds.
 
 `dur` is composed in its raw form of 2 fields: `secs` seconds plus `nanos` nanoseconds.
 
@@ -1370,15 +1367,13 @@ The `dur` type represents a duration of time in nanoseconds.
 ```structom
 {
 	// non-leap year = 365 days
-	["y", "yr", "year"]: { mult: 31_536_000_000_000_000 },
-	// 24 hours
-	["d", "day"]: { mult: 86_400_000_000_000, max: 364 },
-	["h", "hr", "hour"]: { mult: 3_600_000_000_000, max: 23 },
-	["m", "min", "minute"]: { mult: 60_000_000_000, max: 59 },
-	["s", "sec", "second"]: { mult: 1_000_000_000, max: 59 },
-	["ms", "milli", "millisecond"]: { mult: 1_000_000, max: 999 },
-	["us", "micro", "microsecond"]: { mult: 1000, max: 999 },
-	["ns", "nano", "nanosecond"]: { mult: 1, max: 999 },
+	{ name: ["y", "yr", "year"],            mult: 31_536_000_000_000 },
+	{ name: ["d", "day"],                   mult: 86_400_000_000, max: 364 },
+	{ name: ["h", "hr", "hour"],            mult: 3_600_000_000, max: 23 },
+	{ name: ["m", "min", "minute"],         mult: 60_000_000, max: 59 },
+	{ name: ["s", "sec", "second"],         mult: 1_000_000, max: 59 },
+	{ name: ["ms", "milli", "millisecond"], mult: 1_000, max: 999 },
+	{ name: ["us", "micro", "microsecond"], mult: 1, max: 999 },
 }
 ```
 
@@ -1559,8 +1554,8 @@ Units have the following properties:
 
 - **name**: `list<str>` of the unit names.
 - **mult**: the unit multiplier.
-- **min**: an optional inclusive lower bound.
-- **max**: an optional inclusive upper bound.
+- **min**: an optional inclusive positive lower bound.
+- **max**: an optional inclusive positive upper bound.
 
 ### Value
 
@@ -1568,11 +1563,11 @@ Units have the following properties:
 let unitfield_str = '-'? ((int_value | float_value) unit:ident)+ | '0';
 ```
 
-The series can contain any number of numbers. Each unit may appear at most once, a number is bounded if it is not the first, and the numbers must follow the units' declaration order.
+The series can contain any number of positive nonzero int / float, exponents requires a `.` inside the float.
+
+Each unit may appear at most once, a number is bounded if it is not the first, and the numbers must follow the units declaration order.
 
 The result can be negated with a leading `-`, and can be zero if just the literal `0` is passed and no lower bound is specified.
-
-Integer unit fields can use float numbers as long as the resulting product is a whole integer.
 
 Whitespace between the numbers is ignored.
 
@@ -1586,10 +1581,9 @@ Whitespace between the numbers is ignored.
 	{ name: ["B", "b"], mult: 1, max: 1023 },
 ])
 struct Bytes(u64)
-[
-	Bytes "1.5MB",
-	Bytes "1mb 512kb",
-	Bytes "1536kb 0b",
+[,
+	Bytes "1MB 512kb",
+	Bytes "1536kb",
 	Bytes 1572864,
 ]
 ```

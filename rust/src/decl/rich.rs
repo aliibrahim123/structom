@@ -442,6 +442,9 @@ impl UnitNames<'_> {
 	pub fn iter(&self) -> UnitNamesIter<'_> {
 		UnitNamesIter(self.0.iter().map(|s| s.as_str()))
 	}
+	pub fn contains(&self, name: &str) -> bool {
+		self.iter().any(|n| n == name)
+	}
 }
 #[derive(Debug, Clone)]
 pub struct UnitNamesIter<'a>(
@@ -542,22 +545,28 @@ impl Unit {
 #[cfg(feature = "rich-unitfield")]
 #[derive(Debug, Clone)]
 pub struct UnitField {
-	unit_value: ItemId,
+	pub(crate) unit_type: ItemId,
 	units: Vec<Unit>,
+	pub(crate) allow_zero: bool,
 	name_index: HashMap<CompactString, u32>,
 }
 #[cfg(feature = "rich-unitfield")]
 impl UnitField {
-	fn new(unit_value: ItemId) -> Self {
-		Self { unit_value, units: Vec::new(), name_index: HashMap::default() }
+	fn new(unit_type: ItemId) -> Self {
+		Self {
+			unit_type,
+			allow_zero: true,
+			units: Vec::new(),
+			name_index: HashMap::default(),
+		}
 	}
 	pub fn add(&mut self, unit: Unit) -> Result<(), AssignError> {
-		check_unit_value(&unit.mult, self.unit_value)?;
+		check_unit_value(&unit.mult, self.unit_type)?;
 		if let Some(min) = &unit.min {
-			check_unit_value(min, self.unit_value)?;
+			check_unit_value(min, self.unit_type)?;
 		}
 		if let Some(max) = &unit.max {
-			check_unit_value(max, self.unit_value)?;
+			check_unit_value(max, self.unit_type)?;
 		}
 
 		if unit.names.iter().any(|name| self.name_index.contains_key(name)) {
@@ -566,6 +575,9 @@ impl UnitField {
 		for name in unit.names.iter() {
 			self.name_index.insert(name.clone(), self.units.len() as u32);
 		}
+		self.allow_zero &= unit.min().is_none_or(|min| {
+			return min.as_u64() == Some(0) || min.as_f64() == Some(0f64);
+		});
 		self.units.push(unit);
 		Ok(())
 	}
@@ -576,7 +588,7 @@ impl UnitField {
 		self.units.len()
 	}
 	pub fn unit_type(&self) -> TypeId {
-		TypeId::new_unchecked(DeclNs::BUILT_INS, self.unit_value)
+		TypeId::new_unchecked(DeclNs::BUILT_INS, self.unit_type)
 	}
 	pub fn units(&self) -> &[Unit] {
 		&self.units

@@ -228,7 +228,7 @@ pub(crate) mod raw {
 	pub const COLOR: u16 = 0x85;
 }
 
-fn builtin_name(id: ItemId) -> Cow<'static, str> {
+pub(crate) fn builtin_name(id: ItemId) -> Cow<'static, str> {
 	match id {
 		ItemId::NONE => Cow::Borrowed("none"),
 		ItemId::ANY => Cow::Borrowed("any"),

@@ -303,8 +303,28 @@ impl<'slice> Matcher<Tokens<'slice>> for TokenTag {
 		})
 	}
 }
+trait LocalCursor {
+	fn src(&self) -> &Source;
+	fn error(&mut self, msg: String, span: Span);
+}
+impl LocalCursor for Cursor<'_, '_> {
+	fn src(&self) -> &Source {
+		&self.src
+	}
+	fn error(&mut self, msg: String, span: Span) {
+		self.error(msg, span)
+	}
+}
+impl LocalCursor for StrCursor<'_, '_> {
+	fn src(&self) -> &Source {
+		&self.src
+	}
+	fn error(&mut self, msg: String, span: Span) {
+		self.error(msg, span)
+	}
+}
 pub(crate) fn parse_int(
-	token: Token, kind: &str, min: i64, max: u64, cur: &mut Cursor,
+	token: Token, kind: &str, min: i64, max: u64, cur: &mut impl LocalCursor,
 ) -> Option<(u64, bool, Span)> {
 	let Token { kind: TokenKind::Int { base, has_dash, sign }, span } = token else {
 		unreachable!()
@@ -317,7 +337,7 @@ pub(crate) fn parse_int(
 
 	let dg_start =
 		if sign != Sign::None { 1 } else { 0 } + if base != IntBase::Dec { 2 } else { 0 };
-	let digits = &cur.src.source_of(span)[dg_start..].remove_all("_", has_dash);
+	let digits = &cur.src().source_of(span)[dg_start..].remove_all("_", has_dash);
 	let is_neg = sign == Sign::Neg;
 
 	let Some(mag) = u64::from_str_radix(digits, radix).ok().filter(|&mag| {
@@ -327,7 +347,7 @@ pub(crate) fn parse_int(
 			if is_neg { mag <= min.unsigned_abs() } else { mag <= max }
 		}
 	}) else {
-		let raw = cur.src.source_of(token.span);
+		let raw = cur.src().source_of(token.span);
 		cur.error(
 			format!(
 				"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"

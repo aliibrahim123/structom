@@ -3,11 +3,14 @@ use core::{
 	hash::Hash,
 };
 
-use alloc_crate::{boxed::Box, string::String, vec::Vec};
+use alloc_crate::{boxed::Box, prelude::v1::vec, string::String, vec::Vec};
 use compact_str::CompactString;
 
 use crate::{
-	decl::items::{TypeId, VariantTag},
+	decl::{
+		DeclProv,
+		items::{Body, ItemId, TypeId, VariantTag},
+	},
 	value::macro_dump::{value_as, value_as_int, value_into, value_is},
 };
 
@@ -115,6 +118,52 @@ impl Value {
 			Self::Struct(_) | Self::Variant(_) => return None,
 			Self::Annotated(annotated) => annotated.typeid().clone(),
 		})
+	}
+	pub fn default_of(typeid: &TypeId, prov: &dyn DeclProv) -> Self {
+		if typeid.is_builtin() {
+			match typeid.item() {
+				ItemId::BOOL => Value::Bool(false),
+				ItemId::FAR => Value::default_of(&typeid.params[0], prov),
+				ItemId::U8 => Value::Uint(Uint::U8(0)),
+				ItemId::U16 => Value::Uint(Uint::U16(0)),
+				ItemId::U32 => Value::Uint(Uint::U32(0)),
+				ItemId::U64 => Value::Uint(Uint::U64(0)),
+				ItemId::I8 => Value::Int(Int::I8(0)),
+				ItemId::I16 => Value::Int(Int::I16(0)),
+				ItemId::I32 => Value::Int(Int::I32(0)),
+				ItemId::I64 => Value::Int(Int::I64(0)),
+				#[cfg(not(feature = "f16"))]
+				ItemId::F16 => Value::Float(Float::F32(0.)),
+				#[cfg(feature = "f16")]
+				ItemId::F16 => Value::Float(Float::F16(half::f16::ZERO)),
+				ItemId::F32 => Value::Float(Float::F32(0.)),
+				ItemId::F64 => Value::Float(Float::F64(0.)),
+				ItemId::STR => Value::Str(CompactString::default()),
+				ItemId::LIST => Value::List(Vec::new()),
+				ItemId::ARR => Value::Arr(
+					vec![Value::None; typeid.arr_param().unwrap().1 as usize].into(),
+				),
+				ItemId::MAP => Value::Map(Map::default()),
+				ItemId::INST => Value::Inst(Inst::default()),
+				ItemId::DUR => Value::Dur(Dur::default()),
+				ItemId::BINT => Value::Bint(Bint::default()),
+				ItemId::DEC => Value::Dec(Box::new(Dec::default())),
+				ItemId::UUID => Value::Uuid(Uuid::default()),
+				ItemId::COLOR => Value::Color(Color::default()),
+				_ => Value::None,
+			}
+		} else {
+			let Some(file) = prov.get_file(typeid.ns()) else { return Value::None };
+			let Some(item) = file.item_by_id(typeid.item()) else { return Value::None };
+			match item.default_value() {
+				Some(value) => value.clone(),
+				None if let Some(body) = item.as_struct() => match body {
+					Body::Fields(fields) => Value::Struct(Struct::for_(fields)),
+					Body::Tagged(inner) => Value::default_of(inner, prov),
+				},
+				_ => Value::None,
+			}
+		}
 	}
 	pub fn unwrap(self) -> Self {
 		match self {

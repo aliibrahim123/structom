@@ -147,7 +147,11 @@ pub fn parse_float_base(cur: &mut Cursor, prev_stat: Option<bool>) -> Option<Tok
 	}
 	if cur.try_char('e') || cur.try_char('E') {
 		_ = cur.try_char('+') || cur.try_char('-');
-		has_dash |= parse_digits(cur, dec).1;
+		let (exp_dg_count, exp_has_dash) = parse_digits(cur, dec);
+		has_dash |= exp_has_dash;
+		if exp_dg_count == 0 {
+			return None;
+		}
 	}
 
 	Some(Float { kind: FloatKind::Normal, has_dash })
