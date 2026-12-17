@@ -1365,7 +1365,7 @@ The `dur` type represents a duration of time in microseconds.
 `dur` has a rich notation of a [unit field](#unitfield) string of time units with the following properties.
 
 ```structom
-{
+[
 	// non-leap year = 365 days
 	{ name: ["y", "yr", "year"],            mult: 31_536_000_000_000 },
 	{ name: ["d", "day"],                   mult: 86_400_000_000, max: 364 },
@@ -1374,7 +1374,7 @@ The `dur` type represents a duration of time in microseconds.
 	{ name: ["s", "sec", "second"],         mult: 1_000_000, max: 59 },
 	{ name: ["ms", "milli", "millisecond"], mult: 1_000, max: 999 },
 	{ name: ["us", "micro", "microsecond"], mult: 1, max: 999 },
-}
+]
 ```
 
 #### Example

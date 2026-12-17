@@ -57,18 +57,8 @@ from_impl!(Inst => jiff::ZonedDateTime, |value| {
 });
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Dur {
-	pub secs: i64,
-	pub nanos: u32,
-}
-impl Dur {
-	pub fn new(secs: i64, nanos: u32) -> Option<Self> {
-		if nanos >= 1_000_000_000 {
-			return None;
-		}
-		Some(Self { secs, nanos })
-	}
-}
+pub struct Dur(pub i64);
+/*
 try_from_impl!(core::time::Duration => Dur, |value| {
 	let secs = i64::try_from(value.as_secs()).map_err(|_| ())?;
 	Ok(Dur { secs, nanos: value.subsec_nanos() })
@@ -102,7 +92,7 @@ from_impl!(jiff::SignedDuration => Dur, |value| {
 #[cfg(feature = "integ-jiff")]
 from_impl!(Dur => jiff::SignedDuration, |value| {
 	jiff::SignedDuration::new(value.secs, value.nanos as i32)
-});
+});*/
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bint(pub Vec<u8>);

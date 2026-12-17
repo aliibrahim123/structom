@@ -1,19 +1,22 @@
-#[cfg(feature = "rich-unitfield")]
 use core::fmt::Write;
 use core::{ops::ControlFlow::Continue, str::FromStr};
 
+#[cfg(feature = "rich-unitfield")]
+use crate::decl::rich::UnitField;
 #[cfg(feature = "rich-bitfield")]
-use crate::decl::{
-	resolve_item,
-	rich::{BitField, BitFieldTarget, BitFieldType},
-};
-#[cfg(feature = "rich-bint")]
+use crate::decl::rich::{BitField, BitFieldTarget, BitFieldType};
 use crate::parse::tokenize::parse_int_base;
 use crate::{
 	decl::{
 		DeclProv,
-		items::{Body, DeclFileBuilder, Field, FieldId, Fields, ItemId, TypeId, Union},
-		private::{COLOR_RAW_TYPEID, DEC_RAW_TYPEID, INST_RAW_TYPEID, private_file},
+		items::{
+			Body, DeclFileBuilder, Field, FieldId, Fields, ItemId, TypeId, Union,
+			builtin_name,
+		},
+		private::{
+			COLOR_RAW_TYPEID, DEC_RAW_TYPEID, DUR_RAW_TYPEID, INST_RAW_TYPEID,
+			private_file,
+		},
 		provider::LocalScope,
 		rich::{Form, Metadata, RichNotation},
 	},
@@ -22,19 +25,14 @@ use crate::{
 		base::{directiveless_meta, skip_metadata, skip_typeid, try_parse_typespec},
 		head::Scope,
 		str_cursor::Cursor as StrCursor,
+		token_cursor,
 		token_cursor::*,
 		tokenize::parse_float_base,
 		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
 	utils::StrExt,
-	value::{Bint, Color, Dec, Float, Inst, Int, Struct, Uint, Uuid, Value},
+	value::{Bint, Color, Dec, Dur, Float, Inst, Int, Struct, Uint, Uuid, Value},
 };
-#[cfg(feature = "rich-unitfield")]
-use crate::{
-	decl::{items::builtin_name, rich::UnitField},
-	parse::token_cursor,
-};
-#[cfg(feature = "rich-bitfield")]
 use alloc_crate::prelude::v1::vec;
 use alloc_crate::{
 	borrow::Cow,
@@ -165,7 +163,7 @@ fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Err
 	if !cur.test(Int) {
 		return expected(cur, kind, place);
 	}
-	let (mag, is_neg, _) = cur.try_int(kind, min, max).ok_or(Error::InvalidValue)?;
+	let (mag, is_neg, _) = cur.try_int(&kind, min, max).ok_or(Error::InvalidValue)?;
 	let signed = || if is_neg { mag.wrapping_neg() as i64 } else { mag as i64 };
 	Ok(match type_ {
 		ItemId::U8 => Value::Uint(Uint::U8(mag as u8)),
@@ -593,6 +591,25 @@ fn parse_inst(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 		expected(cur, "`inst` value", ctx.place)
 	}
 }
+fn parse_dur(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if cur.test(Int) {
+		let Some(dur) = cur.int(&"`i64` value", 0, i64::MAX as u64) else {
+			return Err(Error::InvalidValue);
+		};
+		Ok(Value::Dur(Dur(dur.0 as i64)))
+	} else if cur.test(StrTk) {
+		#[cfg(feature = "rich-dur")]
+		return {
+			let item = private_file().item_by_id(DUR_RAW_TYPEID.item()).unwrap();
+			let unitfield = item.rich_notation().as_unitfield().unwrap();
+			parse_unitfield(cur, unitfield, &|| "dur".into(), ctx)
+		};
+		#[cfg(not(feature = "rich-dur"))]
+		return Ok(Value::Str(cur.str().unwrap().val.into()));
+	} else {
+		expected(cur, "`dur` value", ctx.place)
+	}
+}
 fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if let Some((typeid, _)) = parse_typespec(cur, ctx.scope) {
 		parse_base(cur, &typeid, ctx)
@@ -635,7 +652,7 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 			parse_list(cur, item, Some(len), ctx)
 		}
 		ItemId::INST => parse_inst(cur, ctx),
-		ItemId::DUR => todo!(),
+		ItemId::DUR => parse_dur(cur, ctx),
 		ItemId::BINT => parse_bint(cur, ctx),
 		ItemId::DEC => parse_dec(cur, ctx),
 		ItemId::UUID => parse_uuid(cur, ctx),
@@ -645,7 +662,7 @@ fn parse_builtin(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, E
 		{
 			let fields = item.as_struct().unwrap().as_fields().unwrap();
 			let target = || typeid.display(ctx.prov).to_string();
-			parse_fields(cur, typeid, fields, &target, ctx)
+			parse_fields(cur, fields, &target, ctx)
 		}
 		_ => unresolved_type(cur, typeid, ctx),
 	}
@@ -663,8 +680,7 @@ fn add_field(
 	}
 }
 fn parse_fields(
-	cur: &mut Cursor, typeid: &TypeId, fields: &Fields, target: &dyn Fn() -> String,
-	ctx: Ctx,
+	cur: &mut Cursor, fields: &Fields, target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
 	if !cur.test(BraceOpen) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
 		let exp = format!("`{}` value", target());
@@ -847,10 +863,10 @@ fn parse_bitfield(
 	Ok(value)
 }
 
-#[cfg(feature = "rich-unitfield")]
+#[cfg(any(feature = "rich-unitfield", feature = "rich-dur"))]
 struct ValueOverflow;
 
-#[cfg(feature = "rich-unitfield")]
+#[cfg(any(feature = "rich-unitfield", feature = "rich-dur"))]
 fn parse_unitfield_number(
 	cur: &mut StrCursor, unitfield: &UnitField, acc: &mut Value, cur_unit: &mut usize,
 ) -> Result<(), ValueOverflow> {
@@ -975,7 +991,7 @@ fn parse_unitfield_number(
 	};
 	Ok(())
 }
-#[cfg(feature = "rich-unitfield")]
+#[cfg(any(feature = "rich-unitfield", feature = "rich-dur"))]
 fn parse_unitfield(
 	cur: &mut Cursor, unitfield: &UnitField, target: &dyn Fn() -> String, ctx: Ctx,
 ) -> Result<Value, Error> {
@@ -1078,7 +1094,7 @@ fn parse_body(
 	let new_ctx =
 		if rich_notation.is_rich() { ctx.with_place(Place::RichRaw) } else { ctx };
 	let value = match body {
-		Body::Fields(fields) => parse_fields(cur, typeid, fields, target, new_ctx),
+		Body::Fields(fields) => parse_fields(cur, fields, target, new_ctx),
 		Body::Tagged(inner) => {
 			parse_base(cur, &inner.resolve_params(typeid.params()), new_ctx)
 		}

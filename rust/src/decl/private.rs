@@ -3,7 +3,6 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use alloc_crate::sync::Arc;
 
 use crate::decl::{DeclFile, file::DeclFileBuilder};
-#[cfg(feature = "rich-unitfield")]
 use crate::decl::{
 	DeclNs,
 	body::{Body, Field, Fields},
@@ -13,8 +12,9 @@ use crate::decl::{
 };
 
 const INST_RAW_ID: u16 = 0xf000;
-const DEC_RAW_ID: u16 = 0xf001;
-const COLOR_RAW_ID: u16 = 0xf002;
+const DUR_RAW_ID: u16 = 0xf001;
+const DEC_RAW_ID: u16 = 0xf002;
+const COLOR_RAW_ID: u16 = 0xf003;
 const UNITDEF_ID: u16 = 0xf010;
 
 #[cfg(feature = "rich-unitfield")]
@@ -24,6 +24,8 @@ pub fn unit_def_typeid(unit_type: TypeId) -> TypeId {
 
 pub const INST_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(INST_RAW_ID));
+pub const DUR_RAW_TYPEID: TypeId =
+	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(DUR_RAW_ID));
 pub const DEC_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(DEC_RAW_ID));
 pub const COLOR_RAW_TYPEID: TypeId =
@@ -39,6 +41,32 @@ pub fn init_private_file() -> &'static DeclFile {
 		fields.add_field(Field::new("nanos", TypeId::U32)).unwrap();
 		let item = Item::struct_("InstRaw", Body::Fields(fields)).unwrap();
 		file.add_item_at(item, INST_RAW_ID).unwrap();
+	}
+
+	#[cfg(feature = "rich-dur")]
+	{
+		use crate::{decl::rich::Unit, value::Value};
+
+		let mut item = Item::struct_("DurRaw", Body::Tagged(TypeId::I64)).unwrap();
+		let unitfield = item.rich_notation_mut().add_unitfield().unwrap();
+		for (names, mult, max) in [
+			(&["y", "yr", "year"][..], 31_536_000_000_000i64, 292471),
+			(&["d", "day"], 86_400_000_000, 364),
+			(&["h", "hr", "hour"], 3_600_000_000, 23),
+			(&["m", "min", "minute"], 60_000_000, 59),
+			(&["s", "sec", "second"], 1_000_000, 59),
+			(&["ms", "milli", "millisecond"], 1_000, 999),
+			(&["us", "micro", "microsecond"], 1, 999),
+		] {
+			let unit = Unit::with_bounds(
+				names.iter().copied(),
+				Value::from(mult as i64),
+				None,
+				Some(Value::from(max as i64)),
+			);
+			unitfield.add(unit).unwrap();
+		}
+		file.add_item_at(item, DEC_RAW_ID).unwrap();
 	}
 
 	{

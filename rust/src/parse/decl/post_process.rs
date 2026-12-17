@@ -1,4 +1,3 @@
-#[cfg(feature = "rich-bitfield")]
 use core::num::NonZeroU16;
 use core::{iter::repeat_n, mem, num::NonZeroUsize, ops::ControlFlow::Continue};
 
@@ -10,7 +9,7 @@ use alloc_crate::{
 use gramex::Matcher;
 
 #[cfg(feature = "rich-bitfield")]
-use crate::decl::rich::{BitField, BitFieldType, NotationError};
+use crate::decl::rich::{BitField, BitFieldType};
 #[cfg(feature = "rich-unitfield")]
 use crate::decl::{
 	private::unit_def_typeid,
@@ -21,7 +20,7 @@ use crate::{
 		AssignError, DeclProv,
 		items::{DeclFileBuilder, FieldId, Fields, ItemId, SoftMut, TypeId, VariantTag},
 		provider::{LocalScope, Void},
-		rich::RichNotation,
+		rich::{NotationError, RichNotation},
 	},
 	parse::{
 		Span,
