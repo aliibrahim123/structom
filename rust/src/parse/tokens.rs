@@ -1,17 +1,17 @@
-use core::cell::OnceCell;
-
 use alloc_crate::vec::Vec;
 use gramex::derive_slice_matchable;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use crate::utils::OnceBox;
+
+#[derive(Debug)]
 pub struct Source<'a> {
 	pub str: &'a str,
 	pub path: &'a str,
-	pub line_poses: OnceCell<Vec<usize>>,
+	pub line_poses: OnceBox<Vec<usize>>,
 }
 impl Source<'_> {
 	pub fn new<'a>(str: &'a str, path: &'a str) -> Source<'a> {
-		Source { str, path, line_poses: OnceCell::new() }
+		Source { str, path, line_poses: OnceBox::new() }
 	}
 	pub fn source_of(&self, span: Span) -> &str {
 		&self.str[span.start()..span.end()]

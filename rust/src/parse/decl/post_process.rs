@@ -15,6 +15,8 @@ use crate::decl::{
 	private::unit_def_typeid,
 	rich::{Unit, UnitField},
 };
+#[cfg(feature = "rich-bitfield")]
+use crate::parse::typespec;
 use crate::{
 	decl::{
 		AssignError, DeclProv,
@@ -24,9 +26,9 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{self, Directive, directiveless_meta},
 		decl::directives::PostRichDirectives,
 		head::Scope,
+		meta::{self, Directive, directiveless_meta},
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
@@ -115,7 +117,7 @@ fn parse_bitfield_field(
 		if let Some((val, _, _)) = cur.try_int(&"bitfield field size", 1, 64) {
 			(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
 		} else {
-			base::parse_typespec(cur, scope, false, &mut |cur, scope| {
+			typespec::parse_typespec(cur, scope, false, &mut |cur, scope| {
 				Continue(directiveless_meta(cur, scope))
 			})
 			.map(|(ty, span)| (BitFieldType::Typed(ty), span))?

@@ -10,6 +10,7 @@ use crate::{
 	parse::{
 		decl::{body::parse_item_body, post_process::rich_post_process},
 		head::UnresolvedKind,
+		typespec,
 	},
 };
 use crate::{
@@ -20,7 +21,6 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{self},
 		decl::{
 			directives::{
 				Directives, collect_directives, report_directives, tag_only_meta,
@@ -28,6 +28,7 @@ use crate::{
 			post_process::{PostProcess, commit_defaults, resolve_defaults},
 		},
 		head::Scope,
+		meta::{self},
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
@@ -231,7 +232,7 @@ fn parse_inner_def_item(
 }
 
 fn parse_typespec(cur: &mut Cursor, ctx: &mut Context) -> TypeId {
-	base::parse_typespec(cur, ctx.scope, false, &mut |cur, _| {
+	typespec::parse_typespec(cur, ctx.scope, false, &mut |cur, _| {
 		parse_inner_def_item(cur, ctx)
 	})
 	.map_or(TypeId::ANY, |(typeid, _)| typeid)
@@ -279,9 +280,9 @@ fn parse_item<'src>(
 fn parse_root_level_item<'src>(
 	cur: &mut Cursor<'src, '_>, loc: ItemLoc<'src>, ctx: &mut Context,
 ) {
-	let ItemLoc { id, start, kind, generic_params } = loc;
+	let ItemLoc { id, start, kind, .. } = loc;
 	cur.off = start;
-	let Continue((item, _)) = parse_item(cur, ctx, |cur, _, ctx| {
+	let Continue((item, _)) = parse_item(cur, ctx, |cur, _, _| {
 		cur.skip();
 		let name = cur.try_ident().unwrap_or_default();
 		Continue((kind, name, id))

@@ -22,16 +22,16 @@ This document is the language specification for Structom. It covers the full fea
 
 ## Object notation
 
-The object notation is Structom's human-readable, [JSON](https://www.json.org)-like format. It is designed for expressive data files edited by humans.
+The object notation is Structom's human-readable, curly braces objects format. It is designed for expressive data files edited by humans.
 
 ```structom
 #!import("./schema.stomd")
 Root {
 	// comment
-	a: "hello world",
+	a = "hello world",
 	@metadata
-	b: 123.456_789,
-	c: [true, dur "12sec 34ms", 0x"ab cd ff"],
+	b = 123.456_789,
+	c = [true, dur "12sec 34ms", 0x"ab cd ff"],
 }
 ```
 
@@ -87,7 +87,7 @@ struct Struct {
 	// line comment
 	/- field1: u8,
 	/- @meta field1: str, // @meta is removed not the entier field
-	@meta /- field2: str, // the entier field is removed
+	@meta /- field2: str, // the whole field is removed
 }
 ```
 
@@ -115,9 +115,9 @@ let value = type?:type_spec /* see the value type for the syntax */;
 struct Tagged (u32)
 
 Root {
-	a: 123,
-	b: inst "2022-01-01T00:00:00Z",
-	c: Tagged 3,
+	a = 123,
+	b = inst "2022-01-01T00:00:00Z",
+	c = Tagged 3,
 }
 ```
 
@@ -355,9 +355,9 @@ struct Generic<A, C> {
 }
 
 Generic<str, u8> {
-	a: "abc",
-	b: 1234,
-	c: 0x"00 ff",
+	a = "abc",
+	b = 1234,
+	c = 0x"00 ff",
 }
 ```
 
@@ -445,7 +445,7 @@ let none_value = "none"?;
 struct Root {
 	field?: u8 = 1,
 }
-Root { field: none } // identical to Root {} and Root { field: 1 }
+Root { field = none } // identical to Root {} and Root { field = 1 }
 ```
 
 ## `bool`
@@ -472,8 +472,8 @@ let bool_value = "true" | "false";
 #### Example
 
 ```structom
-do_thing: false,
-is_thing: true,
+do_thing = false,
+is_thing = true,
 ```
 
 ## Integers
@@ -525,10 +525,10 @@ Integers have a `typeid` with `ns` `0`.
 #### Example
 
 ```structom
-bare: 123,
-signed: -123,
-advance: 0x1234_abcd,
-specified: u16 123,
+bare = 123,
+signed = -123,
+advance = 0x1234_abcd,
+specified = u16 123,
 ```
 
 ## Floats
@@ -578,10 +578,10 @@ Floats have a `typeid` with `ns` `0`.
 #### Example
 
 ```structom
-dec: 123.456,
-frac: .123,
-full: -123.456e+7,
-special: [inf, -inf, nan],
+dec = 123.456,
+frac = .123,
+full = -123.456e+7,
+special = [inf, -inf, nan],
 ```
 
 ## `any`
@@ -625,8 +625,8 @@ struct Element {
 	attrs: map<str, any>,
 }
 Element {
-	tag: "button",
-	attrs: { "disabled": true, "color": "red" },
+	tag = "button",
+	attrs = { "disabled" = true, "color" = "red" },
 }
 ```
 
@@ -678,7 +678,7 @@ Items can define their default values through the `default` directive.
 ### Inner definitions
 
 ```gramex
-let inner_def = id?:nb (
+let inner_def = ('#' id:nb)? (
 	"struct" name?:ident struct_body |
 	"union" name?:ident union_body
 );
@@ -736,9 +736,9 @@ struct Struct {
 }
 
 Struct {
-	a: "abc",
-	b: 123,
-	c: 0x"01 02 03",
+	a = "abc",
+	b = 123,
+	c = 0x"01 02 03",
 }
 ```
 
@@ -785,12 +785,12 @@ struct Struct {
 ```gramex
 let struct_value = fields_value | tree_value | tagged_inner:value;
 let fields_value = '{' fields:list<field_value>? '}';
-let field_value = name:ident ':' value;
+let field_value = name:ident '=' value;
 ```
 
 Structs are represented by a list of fields and their values inside a curly block.
 
-Unknown fields are an error.
+Unknown fields are ignored.
 
 The type specifier can be omitted if it can be inferred.
 
@@ -798,12 +798,12 @@ The type specifier can be omitted if it can be inferred.
 
 ```structom
 Struct {
-	a: "abc",
-	b: 123,
-	c: [
-		{ a: "a2", b: 123 },
+	a = "abc",
+	b = 123,
+	c = [
+		{ a = "a2", b = 123 },
 	],
-	d: { min: 0.0, max: 1.0 },
+	d = { min = 0.0, max = 1.0 },
 }
 ```
 
@@ -934,11 +934,11 @@ struct Node {
 }
 
 Node {
-	tag: "a",
-	attrs: { "id": "a1" },
+	tag = "a",
+	attrs = { "id" = "a1" },
 } [
-	Node { tag: "b" },
-	Node [ Node {}, Node { tag: "c" } ],
+	Node { tag = "b" },
+	Node [ Node {}, Node { tag = "c" } ],
 ]
 ```
 
@@ -971,7 +971,7 @@ union Union {
 list<Union> [
 	Union.A, .B,
 	.D 123,
-	.F { a: 123 },
+	.F { a = 123 },
 ]
 ```
 
@@ -1031,9 +1031,9 @@ The [type specifier](#type-specifier) can be omitted if the union can be inferre
 list<Union<str>> [
 	Union<str>.A, .B,
 	.D .C "abc",
-	.E { name: "e1" } [
+	.E { name = "e1" } [
 		.C,
-		.E { name: "e2" },
+		.E { name = "e2" },
 	],
 ]
 ```
@@ -1125,7 +1125,7 @@ The `arr` itself is aligned to the `item` alignment.
 
 ```structom
 #fixed struct A { a: u16, b: u8 }
-arr<A, 2> [A { a: 1, b: 2 }, A { a: 3, b: 4 }]
+arr<A, 2> [A { a = 1, b = 2 }, A { a = 3, b = 4 }]
 ```
 
 ![arr example](./arr_example.svg)
@@ -1171,7 +1171,7 @@ If the length is zero, the pointer is null.
 
 ```structom
 #fixed struct A { a: u16, b: u8 }
-list<A> [A { a: 1, b: 2 }, A { a: 3, b: 4 }]
+list<A> [A { a = 1, b = 2 }, A { a = 3, b = 4 }]
 ```
 
 ![list example](./list_example.svg)
@@ -1225,8 +1225,9 @@ The escape codes are:
 #### Example
 
 ```structom
-"abc \"\\\n \u{12_34}"
-	"""
+bare = "abc"
+escaped = "abc \"\\\n \u{12_34}"
+multiline =	"""
     	abc "\\
 		\u{12_34}
 	"""
@@ -1243,7 +1244,7 @@ A `map` can contain at most `4.2 billion (2^32 -1)` items, spanning at most `16G
 Keys are compared for equality based on their types:
 
 - **Integers, `bool`s**: by their numeric values.
-- **Floats**: by the IEEE 754 [total order](https://en.wikipedia.org/wiki/IEEE_754#Total-ordering_predicate), `nan` keys are normalized into quite `nan` with sign and remaining bits `0`.
+- **Floats**: by the IEEE 754 [total order](https://en.wikipedia.org/wiki/IEEE_754#Total-ordering_predicate), `nan` keys are normalized into quiet `nan` with sign and remaining bits `0`.
 - **`list`, `arr`**: by their items.
 - **`str`**: as a `list<u8>`.
 - **`map`**: as a `list<(key, value)>`.
@@ -1257,12 +1258,12 @@ Keys are compared for equality based on their types:
 
 ```gramex
 let map_type = "map" '<' key:type_spec ',' value:type_spec '>';
-let map_value = '{' list<(key = ident | value) ':' value>? '}';
+let map_value = '{' list<(key = ident | value) '=' value>? '}';
 ```
 
 The `map` [type specifier](#type-specifier) takes 2 generic arguments: the `key` and the `value` type specifiers.
 
-Its value is a list of `:`-separated key-value pairs enclosed in a curly block.
+Its value is a list of `=`-separated key-value pairs enclosed in a curly block.
 
 Identifier keys are transformed into `str` keys.
 
@@ -1290,9 +1291,9 @@ If the length is zero, the pointer is null.
 	b: bool,
 }
 map<A, f32> {
-	A { a: 1, b: true }: 0.5,
-	A { a: 1, b: false }: 1,
-	A { a: 3, b: true }: 1.5,
+	A { a = 1, b = true } = 0.5,
+	A { a = 1, b = false } = 1,
+	A { a = 3, b = true } = 1.5,
 }
 ```
 
@@ -1319,9 +1320,9 @@ A type can have at most 1 rich form, the `rich` directive is a marker and doesnt
 struct BitField(u8)
 
 {
-	a: uuid "01234567-1234-1234-1234-123456789abc",
-	b: inst "2000-01-01T00:00:00Z",
-	c: BitField { a: 0b101, b: 0b10, c: 0b101 },
+	a = uuid "01234567-1234-1234-1234-123456789abc",
+	b = inst "2000-01-01T00:00:00Z",
+	c = BitField { a = 0b101, b = 0b10, c = 0b101 },
 }
 ```
 
@@ -1347,7 +1348,7 @@ The `inst` type represents an instant in time, measured in nanoseconds since the
 ```structom
 inst "2000-01-01T00:00:00.123456789Z"
 inst "2000-01-01 00:00:00.123456789Z"
-inst { secs: 946684800, nanos: 123456789 }
+inst { secs = 946684800, nanos = 123456789 }
 ```
 
 ## `dur`
@@ -1360,20 +1361,20 @@ struct dur(i64)
 
 The `dur` type represents a duration of time in microseconds.
 
-`dur` is composed in its raw form of 2 fields: `secs` seconds plus `nanos` nanoseconds.
+`dur` is composed in its raw form of `i64` microseconds.
 
 `dur` has a rich notation of a [unit field](#unitfield) string of time units with the following properties.
 
 ```structom
 [
 	// non-leap year = 365 days
-	{ name: ["y", "yr", "year"],            mult: 31_536_000_000_000 },
-	{ name: ["d", "day"],                   mult: 86_400_000_000, max: 364 },
-	{ name: ["h", "hr", "hour"],            mult: 3_600_000_000, max: 23 },
-	{ name: ["m", "min", "minute"],         mult: 60_000_000, max: 59 },
-	{ name: ["s", "sec", "second"],         mult: 1_000_000, max: 59 },
-	{ name: ["ms", "milli", "millisecond"], mult: 1_000, max: 999 },
-	{ name: ["us", "micro", "microsecond"], mult: 1, max: 999 },
+	{ name = ["y", "yr", "year"],            mult = 31_536_000_000_000 },
+	{ name = ["d", "day"],                   mult = 86_400_000_000, max = 364 },
+	{ name = ["h", "hr", "hour"],            mult = 3_600_000_000, max = 23 },
+	{ name = ["m", "min", "minute"],         mult = 60_000_000, max = 59 },
+	{ name = ["s", "sec", "second"],         mult = 1_000_000, max = 59 },
+	{ name = ["ms", "milli", "millisecond"], mult = 1_000, max = 999 },
+	{ name = ["us", "micro", "microsecond"], mult = 1, max = 999 },
 ]
 ```
 
@@ -1383,7 +1384,7 @@ The `dur` type represents a duration of time in microseconds.
 dur "1234.5678s"
 dur "20m 34s 567ms 800us"
 dur "20min 34sec 567milli 800micro 0nano"
-dur { secs: 1234, nanos: 567800000 }
+dur { secs = 1234, nanos = 567800000 }
 ```
 
 ## `bint`
@@ -1432,7 +1433,7 @@ The `dec` type represents an arbitrary-precision decimal number with an exact va
 ```structom
 dec "3.1415"
 dec "+31415e-4"
-dec { exp: -4, mant: bint 0x"b7 7a" }
+dec { exp = -4, mant = bint 0x"b7 7a" }
 ```
 
 ## `uuid`
@@ -1488,7 +1489,7 @@ let color_str = '#' (red = hex[2]) (green = hex[2]) (blue = hex[2]) (alpha? = he
 ```structom
 color "#ff0000"
 color "#ff0000ff"
-color { r: 255, g: 0, b: 0, a: 255 }
+color { r = 255, g = 0, b = 0, a = 255 }
 ```
 
 ## `bitfield`
@@ -1532,9 +1533,9 @@ struct Struct(u8)
 
 // same as Struct 0b1010_11_01
 Struct {
-	a: .B,
-	b: { a: true, b: true },
-	c: 0b1010,
+	a = .B,
+	b = { a = true, b = true },
+	c = 0b1010,
 }
 ```
 
@@ -1575,13 +1576,13 @@ Whitespace between the numbers is ignored.
 
 ```structom
 #unitfield([
-	{ name: ["GB", "gb"], mult: 1_073_741_824 },
-	{ name: ["MB", "mb"], mult: 1_048_576, max: 1023 },
-	{ name: ["KB", "kb"], mult: 1_024, max: 1023 },
-	{ name: ["B", "b"], mult: 1, max: 1023 },
+	{ name = ["GB", "gb"], mult = 1_073_741_824 },
+	{ name = ["MB", "mb"], mult = 1_048_576, max = 1023 },
+	{ name = ["KB", "kb"], mult = 1_024, max = 1023 },
+	{ name = ["B", "b"], mult = 1, max = 1023 },
 ])
 struct Bytes(u64)
-[,
+[
 	Bytes "1MB 512kb",
 	Bytes "1536kb",
 	Bytes 1572864,
@@ -1609,7 +1610,7 @@ The root type is `DeclFile`, which represents a full declaration file.
 	// #default(..)
 	default_value?: any,
 	generic_params: list<GenericParam>,
-	rich_notation: list<RichNotation>,
+	rich_notation?: RichNotation,
 }
 
 #0x1002 union ItemKind(u8) {
@@ -1665,7 +1666,7 @@ The root type is `DeclFile`, which represents a full declaration file.
 	tag: u32,
 	name: str,
 	body?: Body,
-	rich_notation: list<RichNotation>,
+	rich_notation?: RichNotation,
 }
 
 #0x100a union BitFieldKind(u8) {
@@ -1688,7 +1689,7 @@ The root type is `DeclFile`, which represents a full declaration file.
 #0x100d union RichNotation(u8) {
 	Marker, // bare #rich
 	BitField {
-		size: u8,
+		size: u16,
 		fields: list<BitField>,
 	},
 	UnitField {
@@ -1740,8 +1741,8 @@ The `profile` root directive defines the features and extensions the file uses.
 #!profile("obj,decl,rich{dur}")
 
 struct User {
-	name: str,
-	id: struct UserId(uuid),
+	name = str,
+	id = struct UserId(uuid),
 }
 ```
 

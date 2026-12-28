@@ -10,6 +10,7 @@ use crate::decl::{
 	item::Item,
 	items::TypeId,
 };
+use crate::utils::OnceBox;
 
 const INST_RAW_ID: u16 = 0xf000;
 const DUR_RAW_ID: u16 = 0xf001;
@@ -31,20 +32,22 @@ pub const DEC_RAW_TYPEID: TypeId =
 pub const COLOR_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(COLOR_RAW_ID));
 
-pub static PRIVATE_FILE: AtomicPtr<DeclFile> = AtomicPtr::new(core::ptr::null_mut());
-pub fn init_private_file() -> &'static DeclFile {
+static PRIVATE_FILE: OnceBox<DeclFile> = OnceBox::new();
+
+pub fn build_private_file() -> DeclFile {
 	let mut file = DeclFileBuilder::new("@structom/private");
 
-	{
+	fn inst_raw(file: &mut DeclFileBuilder) {
 		let mut fields = Fields::new(true);
 		fields.add_field(Field::new("secs", TypeId::I64)).unwrap();
 		fields.add_field(Field::new("nanos", TypeId::U32)).unwrap();
 		let item = Item::struct_("InstRaw", Body::Fields(fields)).unwrap();
 		file.add_item_at(item, INST_RAW_ID).unwrap();
 	}
+	inst_raw(&mut file);
 
 	#[cfg(feature = "rich-dur")]
-	{
+	fn dur_raw(file: &mut DeclFileBuilder) {
 		use crate::{decl::rich::Unit, value::Value};
 
 		let mut item = Item::struct_("DurRaw", Body::Tagged(TypeId::I64)).unwrap();
@@ -66,18 +69,21 @@ pub fn init_private_file() -> &'static DeclFile {
 			);
 			unitfield.add(unit).unwrap();
 		}
-		file.add_item_at(item, DEC_RAW_ID).unwrap();
+		file.add_item_at(item, DUR_RAW_ID).unwrap();
 	}
+	#[cfg(feature = "rich-dur")]
+	dur_raw(&mut file);
 
-	{
+	fn dec_raw(file: &mut DeclFileBuilder) {
 		let mut fields = Fields::new(true);
 		fields.add_field(Field::new("exp", TypeId::I32)).unwrap();
 		fields.add_field(Field::new("mant", TypeId::BINT)).unwrap();
 		let item = Item::struct_("DecRaw", Body::Fields(fields)).unwrap();
 		file.add_item_at(item, DEC_RAW_ID).unwrap();
 	}
+	dec_raw(&mut file);
 
-	{
+	fn color_raw(file: &mut DeclFileBuilder) {
 		let mut fields = Fields::new(true);
 		fields.add_field(Field::new("r", TypeId::U8)).unwrap();
 		fields.add_field(Field::new("g", TypeId::U8)).unwrap();
@@ -86,9 +92,10 @@ pub fn init_private_file() -> &'static DeclFile {
 		let item = Item::struct_("ColorRaw", Body::Fields(fields)).unwrap();
 		file.add_item_at(item, COLOR_RAW_ID).unwrap();
 	}
+	color_raw(&mut file);
 
 	#[cfg(feature = "rich-unitfield")]
-	{
+	fn unit_def(file: &mut DeclFileBuilder) {
 		let unit_type = TypeId::new_unchecked(DeclNs::GENERIC_PARAMS, ItemId(0));
 		let mut fields = Fields::new(false);
 		fields.add_field(Field::new("name", TypeId::list(TypeId::STR))).unwrap();
@@ -103,26 +110,12 @@ pub fn init_private_file() -> &'static DeclFile {
 		let mut item = Item::struct_("UnitDef", Body::Fields(fields)).unwrap();
 		item.generic_params_mut().add("UnitType").unwrap();
 		file.add_item_at(item, UNITDEF_ID).unwrap();
-	};
+	}
+	#[cfg(feature = "rich-unitfield")]
+	unit_def(&mut file);
 
-	let new = Arc::into_raw(file.finalize().unwrap().0) as *mut DeclFile;
-	let ptr = match PRIVATE_FILE.compare_exchange(
-		core::ptr::null_mut(),
-		new,
-		Ordering::AcqRel,
-		Ordering::Acquire,
-	) {
-		Ok(_) => new,
-		Err(existing) => {
-			drop(unsafe { Arc::from_raw(new) });
-			existing
-		}
-	};
-	unsafe { &*ptr }
+	Arc::into_inner(file.finalize().unwrap().0).unwrap()
 }
 pub fn private_file() -> &'static DeclFile {
-	match unsafe { PRIVATE_FILE.load(Ordering::Acquire).as_ref() } {
-		Some(f) => f,
-		None => init_private_file(),
-	}
+	PRIVATE_FILE.get_or_init(build_private_file)
 }

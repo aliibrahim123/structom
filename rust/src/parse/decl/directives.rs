@@ -1,12 +1,12 @@
+use core::num::NonZeroUsize;
 use core::ops::BitOrAssign;
-use core::{fmt::Display, num::NonZeroUsize};
 
 use crate::parse::head::Scope;
 use crate::{
 	decl::rich::Metadata,
 	parse::{
 		Span,
-		base::{Directive, MetaContext, meta_loop, skip_metadata, try_directive},
+		meta::{Directive, MetaContext, meta_loop, skip_metadata, try_directive},
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,

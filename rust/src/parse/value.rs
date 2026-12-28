@@ -6,6 +6,7 @@ use crate::decl::rich::UnitField;
 #[cfg(feature = "rich-bitfield")]
 use crate::decl::rich::{BitField, BitFieldTarget, BitFieldType};
 use crate::parse::tokenize::parse_int_base;
+use crate::parse::typespec::{skip_typeid, try_parse_typespec};
 use crate::{
 	decl::{
 		DeclProv,
@@ -22,10 +23,9 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{directiveless_meta, skip_metadata, skip_typeid, try_parse_typespec},
 		head::Scope,
+		meta::{directiveless_meta, skip_metadata},
 		str_cursor::Cursor as StrCursor,
-		token_cursor,
 		token_cursor::*,
 		tokenize::parse_float_base,
 		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
@@ -384,7 +384,7 @@ fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 }
 fn parse_bint(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(Bytes) | cur.test(BracketOpen) {
-		let value = parse_list(cur, &TypeId::U8, Some(16), ctx)?;
+		let value = parse_list(cur, &TypeId::U8, None, ctx)?;
 		Ok(Value::Bint(Bint(value.try_into().unwrap())))
 	} else if let Some(str) = cur.try_str() {
 		#[cfg(feature = "rich-bint")]
@@ -419,7 +419,7 @@ fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 		let mut raw = raw.into_struct().unwrap();
 		let value = Dec {
 			exp: raw.take_field(FieldId(0)).unwrap().as_i32().unwrap_or(0),
-			mant: raw.take_field(FieldId(0)).unwrap().into_bint().unwrap_or_default(),
+			mant: raw.take_field(FieldId(1)).unwrap().into_bint().unwrap_or_default(),
 		};
 		Ok(Value::Dec(Box::new(value)))
 	} else if let Some(str) = cur.try_str() {
@@ -567,7 +567,7 @@ fn parse_inst(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 		let mut raw = raw.into_struct().unwrap();
 		let inst = Inst {
 			secs: raw.take_field(FieldId(0)).unwrap().as_i64().unwrap_or(0),
-			nanos: raw.take_field(FieldId(0)).unwrap().as_u32().unwrap_or(0),
+			nanos: raw.take_field(FieldId(1)).unwrap().as_u32().unwrap_or(0),
 		};
 		Ok(Value::Inst(inst))
 	} else if let Some(str) = cur.try_str() {
@@ -910,6 +910,8 @@ fn parse_unitfield_number(
 
 	match acc {
 		Value::Uint(_) | Value::Int(_) => {
+			use crate::parse::literal;
+
 			let max = match unitfield.unit_type {
 				ItemId::U8 => u8::MAX as u64,
 				ItemId::U16 => u16::MAX as u64,
@@ -921,7 +923,7 @@ fn parse_unitfield_number(
 				ItemId::I64 => i64::MAX as u64,
 				_ => unreachable!(),
 			};
-			let Some(nb) = token_cursor::parse_int(
+			let Some(nb) = literal::parse_int(
 				nb_token,
 				&format!("unit `{unit}` value"),
 				def.min().map_or(1, |value| value.as_u64().unwrap()) as i64,
@@ -967,7 +969,7 @@ fn parse_unitfield_number(
 					msg.write_fmt(format_args!("`{}`", min.as_f64().unwrap())).unwrap()
 				}
 				msg.push_str("..");
-				if let Some(max) = def.min() {
+				if let Some(max) = def.max() {
 					msg.write_fmt(format_args!("`{}`", max.as_f64().unwrap())).unwrap()
 				}
 				cur.error(msg, span);

@@ -13,7 +13,8 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{Directive, MetaContext, meta_loop},
+		literal::Str,
+		meta::{Directive, MetaContext, meta_loop},
 		str_cursor::{Cursor as StrCursor, Ident},
 		token_cursor::*,
 		tokens::Block,
@@ -326,7 +327,7 @@ pub fn resolve_head<'src>(
 }
 
 pub async fn resolve_head_async<'src>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &dyn DeclProv,
+	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &(dyn DeclProv + Sync),
 ) -> Result<Metadata, ()> {
 	let (metadata, imports) = parse_head(cur, scope)?;
 	for import in imports {

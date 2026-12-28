@@ -12,7 +12,6 @@ use crate::{
 	},
 	parse::{
 		Span,
-		base::{self, Directive},
 		decl::{
 			Context, ItemKind,
 			directives::{Directives, collect_directives, get_metadata_tag},
@@ -20,9 +19,11 @@ use crate::{
 			post_process::{FieldDefault, VarPostProc},
 			report_assign_err, skip_item_body,
 		},
+		meta::{self, Directive},
 		str_cursor::Ident,
 		token_cursor::*,
 		tokens::Block,
+		typespec,
 	},
 	value::Value,
 };
@@ -39,7 +40,7 @@ pub fn report_fielded_directives(
 }
 
 fn skip_typeid(cur: &mut Cursor) -> TypeId {
-	if !base::skip_typeid(cur)
+	if !typespec::skip_typeid(cur)
 		&& let Continue(kind) = parse_item_kw(cur)
 	{
 		cur.try_ident();
