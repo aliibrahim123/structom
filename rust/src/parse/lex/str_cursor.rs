@@ -8,12 +8,12 @@ use crate::{
 	utils::StrExt,
 };
 
-pub use gramex::cursor::Cursor as _;
+pub(crate) use gramex::cursor::Cursor as _;
 
 #[derive(Debug, Clone)]
-pub struct Ident<'src> {
-	pub val: &'src str,
-	pub span: Span,
+pub(crate) struct Ident<'src> {
+	pub(crate) val: &'src str,
+	pub(crate) span: Span,
 }
 impl Default for Ident<'_> {
 	fn default() -> Self {
@@ -45,11 +45,11 @@ impl ErrorSpan {
 	}
 }
 #[derive(Debug)]
-pub struct StrCursor<'src, 'err> {
-	pub slice: &'src str,
-	pub off: usize,
-	pub src: &'src Source<'src>,
-	pub errors: &'err mut Vec<ParseError>,
+pub(crate) struct StrCursor<'src, 'err> {
+	pub(crate) slice: &'src str,
+	pub(crate) off: usize,
+	pub(crate) src: &'src Source<'src>,
+	pub(crate) errors: &'err mut Vec<ParseError>,
 	error_span: ErrorSpan,
 }
 impl<'src> gramex::cursor::Cursor<'src> for StrCursor<'src, '_> {
@@ -80,7 +80,7 @@ impl<'src> gramex::cursor::Cursor<'src> for StrCursor<'src, '_> {
 	}
 }
 impl<'src> StrCursor<'src, '_> {
-	pub fn new<'err>(
+	pub(crate) fn new<'err>(
 		src: &'src Source<'src>, range: Option<Span>, errors: &'err mut Vec<ParseError>,
 	) -> StrCursor<'src, 'err> {
 		let (slice, off, end_span) = match range {
@@ -91,45 +91,45 @@ impl<'src> StrCursor<'src, '_> {
 		};
 		StrCursor { slice, src, off, errors, error_span: ErrorSpan::Normal { end_span } }
 	}
-	pub fn new_resolved<'err>(
+	pub(crate) fn new_resolved<'err>(
 		src: &'src Source<'src>, resolved: &'src str, span: Span,
 		errors: &'err mut Vec<ParseError>,
 	) -> StrCursor<'src, 'err> {
 		let error_span = ErrorSpan::Whole(span);
 		StrCursor { slice: resolved, off: 0, src, errors, error_span }
 	}
-	pub fn try_char(&mut self, char: char) -> bool {
+	pub(crate) fn try_char(&mut self, char: char) -> bool {
 		self.try_eat(char).is_some()
 	}
-	pub fn test_next(&self, offset: isize, matcher: impl Matcher<str>) -> bool {
+	pub(crate) fn test_next(&self, offset: isize, matcher: impl Matcher<str>) -> bool {
 		if self.off as isize + offset < 0 {
 			return false;
 		}
 		matcher.test(self.slice, &mut ((self.off as isize + offset) as usize))
 	}
-	pub fn skip_ws(&mut self) {
+	pub(crate) fn skip_ws(&mut self) {
 		while matches!(self.peek(), Some(' ' | '\n' | '\t' | '\r')) {
 			self.skip()
 		}
 	}
-	pub fn try_until(&mut self, char: char) -> bool {
+	pub(crate) fn try_until(&mut self, char: char) -> bool {
 		let res = self.slice[self.off..].find(char);
 		self.off = res.map_or(self.slice.len(), |i| self.off + i + char.len_utf8());
 		res.is_some()
 	}
-	pub fn try_until_str(&mut self, chars: &str) -> bool {
+	pub(crate) fn try_until_str(&mut self, chars: &str) -> bool {
 		let res = self.slice[self.off..].find(chars);
 		self.off = res.map_or(self.slice.len(), |i| self.off + i + chars.len());
 		res.is_some()
 	}
-	pub fn eat_ident(&mut self) -> Option<Ident<'src>> {
+	pub(crate) fn eat_ident(&mut self) -> Option<Ident<'src>> {
 		let res = self.try_ident();
 		if res.is_none() {
 			self.expected("an identifier");
 		}
 		res
 	}
-	pub fn try_ident(&mut self) -> Option<Ident<'src>> {
+	pub(crate) fn try_ident(&mut self) -> Option<Ident<'src>> {
 		let start = self.off;
 		if !matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '_')) {
 			return None;
@@ -141,11 +141,11 @@ impl<'src> StrCursor<'src, '_> {
 		Some(Ident { val: &self.slice[start..end], span: Span::new(start, end) })
 	}
 	#[cold]
-	pub fn expected(&mut self, expected: impl Into<Expected>) {
+	pub(crate) fn expected(&mut self, expected: impl Into<Expected>) {
 		_ = <Self as gramex::cursor::Cursor>::expected::<()>(self, expected);
 	}
 	#[cold]
-	pub fn error(&mut self, msg: String, span: Span) {
+	pub(crate) fn error(&mut self, msg: String, span: Span) {
 		let span = self.error_span.map(span);
 		self.errors.push(ParseError::new(msg, span, self.src));
 	}

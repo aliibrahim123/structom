@@ -95,7 +95,7 @@ fn resolve_prim_dot_sec(
 		return Break(TypeId::ANY);
 	}
 }
-pub fn skip_typeid(cur: &mut Cursor) -> bool {
+pub(super) fn skip_typeid(cur: &mut Cursor) -> bool {
 	skip_metadata(cur);
 	let mut skiped = cur.try_symbol(KwNone);
 	if !skiped && cur.try_ident().is_some() {
@@ -128,7 +128,7 @@ fn parse_typepec_generic(
 	list
 }
 
-pub fn try_parse_typespec(
+pub(super) fn try_parse_typespec(
 	cur: &mut Cursor, scope: &Scope, in_value: bool, head: head_type!(),
 ) -> Option<(TypeId, Span)> {
 	let metadata = match head(cur, scope) {
@@ -163,7 +163,7 @@ pub fn try_parse_typespec(
 	Some((typeid, start.join(cur.prev().span)))
 }
 
-pub fn parse_typespec(
+pub(super) fn parse_typespec(
 	cur: &mut Cursor, scope: &Scope, in_value: bool, head: head_type!(),
 ) -> Option<(TypeId, Span)> {
 	let res = try_parse_typespec(cur, scope, in_value, head);

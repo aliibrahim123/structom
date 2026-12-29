@@ -17,22 +17,22 @@ const COLOR_RAW_ID: u16 = 0xf003;
 const UNITDEF_ID: u16 = 0xf010;
 
 #[cfg(feature = "rich-unitfield")]
-pub fn unit_def_typeid(unit_type: TypeId) -> TypeId {
+pub(crate) fn unit_def_typeid(unit_type: TypeId) -> TypeId {
 	TypeId::with_params_unchecked(DeclNs::BUILT_INS, ItemId(UNITDEF_ID), [unit_type])
 }
 
-pub const INST_RAW_TYPEID: TypeId =
+pub(crate) const INST_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(INST_RAW_ID));
-pub const DUR_RAW_TYPEID: TypeId =
+pub(crate) const DUR_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(DUR_RAW_ID));
-pub const DEC_RAW_TYPEID: TypeId =
+pub(crate) const DEC_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(DEC_RAW_ID));
-pub const COLOR_RAW_TYPEID: TypeId =
+pub(crate) const COLOR_RAW_TYPEID: TypeId =
 	TypeId::new_unchecked(DeclNs::BUILT_INS, ItemId(COLOR_RAW_ID));
 
 static PRIVATE_FILE: OnceBox<DeclFile> = OnceBox::new();
 
-pub fn build_private_file() -> DeclFile {
+pub(crate) fn build_private_file() -> DeclFile {
 	let mut file = DeclFileBuilder::new("@structom/private");
 
 	fn inst_raw(file: &mut DeclFileBuilder) {
@@ -114,6 +114,6 @@ pub fn build_private_file() -> DeclFile {
 
 	Arc::into_inner(file.finalize().unwrap().0).unwrap()
 }
-pub fn private_file() -> &'static DeclFile {
+pub(crate) fn private_file() -> &'static DeclFile {
 	PRIVATE_FILE.get_or_init(build_private_file)
 }

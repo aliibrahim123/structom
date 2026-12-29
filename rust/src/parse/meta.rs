@@ -10,7 +10,7 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Directive {
+pub(super) enum Directive {
 	Import,
 	Profile,
 	Fixed,
@@ -22,7 +22,7 @@ pub enum Directive {
 	Unitfield,
 }
 impl Directive {
-	pub fn from_str(str: &str) -> Option<Self> {
+	pub(super) fn from_str(str: &str) -> Option<Self> {
 		match str {
 			"import" => Some(Self::Import),
 			"profile" => Some(Self::Profile),
@@ -36,7 +36,7 @@ impl Directive {
 		}
 	}
 	#[cold]
-	pub fn invalid_place(self, cur: &mut Cursor, span: Span, skip: bool) {
+	pub(super) fn invalid_place(self, cur: &mut Cursor, span: Span, skip: bool) {
 		let msg = match self {
 			Directive::Import => {
 				"the \"import\" directive can only be applied at the root level"
@@ -76,13 +76,13 @@ impl Directive {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MetaContext {
+pub(super) enum MetaContext {
 	Root,
 	Normal,
 	RichItem,
 }
 
-pub fn skip_metadata(cur: &mut Cursor) {
+pub(super) fn skip_metadata(cur: &mut Cursor) {
 	loop {
 		let start = cur.off;
 		cur.try_symbol(UnitComment);
@@ -127,7 +127,9 @@ fn try_metadata(
 		_ = metadata.add(ident.val, items);
 	}
 }
-pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, Span)> {
+pub(super) fn try_directive(
+	cur: &mut Cursor, ctx: MetaContext,
+) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
 		let skip = cur.try_symbol(UnitComment);
@@ -166,7 +168,7 @@ pub fn try_directive(cur: &mut Cursor, ctx: MetaContext) -> Option<(Directive, S
 	}
 }
 
-pub fn meta_loop(
+pub(super) fn meta_loop(
 	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &Scope,
 ) -> Option<(Directive, Span)> {
 	loop {
@@ -180,7 +182,7 @@ pub fn meta_loop(
 	}
 }
 
-pub fn directiveless_meta(cur: &mut Cursor, scope: &Scope) -> Metadata {
+pub(super) fn directiveless_meta(cur: &mut Cursor, scope: &Scope) -> Metadata {
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
 		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
@@ -190,7 +192,7 @@ pub fn directiveless_meta(cur: &mut Cursor, scope: &Scope) -> Metadata {
 	metadata
 }
 
-pub fn skip_meta(cur: &mut Cursor) {
+pub(super) fn skip_meta(cur: &mut Cursor) {
 	loop {
 		skip_metadata(cur);
 		let start = cur.off;

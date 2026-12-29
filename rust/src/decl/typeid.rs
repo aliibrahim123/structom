@@ -4,7 +4,7 @@ use core::{
 	num::NonZeroU16,
 };
 
-use alloc_crate::{borrow::Cow, format, vec::Vec};
+use alloc_crate::{borrow::Cow, format};
 use thin_vec::ThinVec;
 
 use crate::{
@@ -197,35 +197,35 @@ pub enum TypeIdError {
 }
 
 pub(crate) mod raw {
-	pub const NONE: u16 = 0x00;
-	pub const ANY: u16 = 0x01;
-	pub const BOOL: u16 = 0x02;
-	pub const FAR: u16 = 0x03;
+	pub(crate) const NONE: u16 = 0x00;
+	pub(crate) const ANY: u16 = 0x01;
+	pub(crate) const BOOL: u16 = 0x02;
+	pub(crate) const FAR: u16 = 0x03;
 
-	pub const U8: u16 = 0x10;
-	pub const U16: u16 = 0x11;
-	pub const U32: u16 = 0x12;
-	pub const U64: u16 = 0x13;
-	pub const I8: u16 = 0x14;
-	pub const I16: u16 = 0x15;
-	pub const I32: u16 = 0x16;
-	pub const I64: u16 = 0x17;
+	pub(crate) const U8: u16 = 0x10;
+	pub(crate) const U16: u16 = 0x11;
+	pub(crate) const U32: u16 = 0x12;
+	pub(crate) const U64: u16 = 0x13;
+	pub(crate) const I8: u16 = 0x14;
+	pub(crate) const I16: u16 = 0x15;
+	pub(crate) const I32: u16 = 0x16;
+	pub(crate) const I64: u16 = 0x17;
 
-	pub const F16: u16 = 0x18;
-	pub const F32: u16 = 0x19;
-	pub const F64: u16 = 0x1a;
+	pub(crate) const F16: u16 = 0x18;
+	pub(crate) const F32: u16 = 0x19;
+	pub(crate) const F64: u16 = 0x1a;
 
-	pub const ARR: u16 = 0x20;
-	pub const LIST: u16 = 0x21;
-	pub const STR: u16 = 0x22;
-	pub const MAP: u16 = 0x23;
+	pub(crate) const ARR: u16 = 0x20;
+	pub(crate) const LIST: u16 = 0x21;
+	pub(crate) const STR: u16 = 0x22;
+	pub(crate) const MAP: u16 = 0x23;
 
-	pub const INST: u16 = 0x80;
-	pub const DUR: u16 = 0x81;
-	pub const BINT: u16 = 0x82;
-	pub const DEC: u16 = 0x83;
-	pub const UUID: u16 = 0x84;
-	pub const COLOR: u16 = 0x85;
+	pub(crate) const INST: u16 = 0x80;
+	pub(crate) const DUR: u16 = 0x81;
+	pub(crate) const BINT: u16 = 0x82;
+	pub(crate) const DEC: u16 = 0x83;
+	pub(crate) const UUID: u16 = 0x84;
+	pub(crate) const COLOR: u16 = 0x85;
 }
 
 pub(crate) fn builtin_name(id: ItemId) -> Cow<'static, str> {

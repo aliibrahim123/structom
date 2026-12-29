@@ -13,14 +13,14 @@ use crate::{
 use alloc_crate::format;
 
 #[derive(Debug, Default)]
-pub struct PostRichDirectives {
+pub(super) struct PostRichDirectives {
 	#[cfg(feature = "rich-bitfield")]
-	pub bitfield: Option<(Span, NonZeroUsize)>,
+	pub(super) bitfield: Option<(Span, NonZeroUsize)>,
 	#[cfg(feature = "rich-unitfield")]
-	pub unitfield: Option<(Span, NonZeroUsize)>,
+	pub(super) unitfield: Option<(Span, NonZeroUsize)>,
 }
 impl PostRichDirectives {
-	pub fn is_some(&self) -> bool {
+	pub(super) fn is_some(&self) -> bool {
 		let mut res = false;
 		#[cfg(feature = "rich-bitfield")]
 		res.bitor_assign(self.bitfield.is_some());
@@ -31,15 +31,15 @@ impl PostRichDirectives {
 }
 
 #[derive(Debug, Default)]
-pub struct Directives<'src> {
-	pub tag: Option<(u64, Span)>,
-	pub fixed: Option<Span>,
-	pub tree: Option<(Ident<'src>, Span)>,
-	pub rich: bool,
-	pub default: Option<(Span, NonZeroUsize)>,
-	pub post_rich: PostRichDirectives,
+pub(super) struct Directives<'src> {
+	pub(super) tag: Option<(u64, Span)>,
+	pub(super) fixed: Option<Span>,
+	pub(super) tree: Option<(Ident<'src>, Span)>,
+	pub(super) rich: bool,
+	pub(super) default: Option<(Span, NonZeroUsize)>,
+	pub(super) post_rich: PostRichDirectives,
 }
-pub fn tag_only_meta(cur: &mut Cursor) -> Option<(u16, Span)> {
+pub(super) fn tag_only_meta(cur: &mut Cursor) -> Option<(u16, Span)> {
 	let mut tag = None;
 	loop {
 		skip_metadata(cur);
@@ -76,7 +76,7 @@ fn arg_directive(
 		cur.expected("`(`");
 	}
 }
-pub fn get_metadata_tag(
+pub(super) fn get_metadata_tag(
 	cur: &mut Cursor, kind: &str, scope: &Scope,
 ) -> (Metadata, Option<(u16, Span)>) {
 	let mut metadata = Metadata::new();
@@ -117,7 +117,7 @@ fn post_rich_directive(
 	}
 }
 
-pub fn collect_directives<'src>(
+pub(super) fn collect_directives<'src>(
 	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &Scope,
 ) -> (Directives<'src>, Metadata) {
 	let mut metadata = Metadata::new();
@@ -156,7 +156,7 @@ pub fn collect_directives<'src>(
 	}
 	(dirs, metadata)
 }
-pub fn report_directives(cur: &mut Cursor) {
+pub(super) fn report_directives(cur: &mut Cursor) {
 	while let Some((directive, span)) = {
 		skip_metadata(cur);
 		try_directive(cur, MetaContext::Normal)

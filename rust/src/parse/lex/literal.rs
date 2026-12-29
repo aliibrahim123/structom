@@ -17,9 +17,9 @@ use crate::{
 };
 
 #[derive(Debug, Clone)]
-pub struct Str<'src> {
-	pub val: Cow<'src, str>,
-	pub span: Span,
+pub(crate) struct Str<'src> {
+	pub(crate) val: Cow<'src, str>,
+	pub(crate) span: Span,
 }
 impl Display for Str<'_> {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -27,7 +27,7 @@ impl Display for Str<'_> {
 	}
 }
 
-pub trait LocalCursor {
+pub(crate) trait LocalCursor {
 	fn src(&self) -> &Source<'_>;
 	fn error(&mut self, msg: String, span: Span);
 }
@@ -47,7 +47,7 @@ impl LocalCursor for StrCursor<'_, '_> {
 		self.error(msg, span)
 	}
 }
-pub fn parse_int(
+pub(crate) fn parse_int(
 	token: Token, kind: &dyn Display, min: i64, max: u64, cur: &mut impl LocalCursor,
 ) -> Option<(u64, bool, Span)> {
 	let Token { kind: TokenKind::Int { base, has_dash, sign }, span } = token else {
@@ -83,7 +83,7 @@ pub fn parse_int(
 	Some((mag, is_neg, span))
 }
 
-pub fn resolve_str_normal<'src>(
+pub(crate) fn resolve_str_normal<'src>(
 	cur: &mut Cursor<'src, '_>, span: Span, unterminated: bool,
 ) -> Str<'src> {
 	let mut buf = None;
@@ -97,7 +97,7 @@ pub fn resolve_str_normal<'src>(
 	}
 }
 
-pub fn resolve_str_multiline<'src>(
+pub(crate) fn resolve_str_multiline<'src>(
 	cur: &mut Cursor<'src, '_>, span: Span, unterminated: bool,
 ) -> Str<'src> {
 	let raw = cur.src.source_of(span);

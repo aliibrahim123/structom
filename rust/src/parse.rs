@@ -146,7 +146,7 @@ pub fn parse_value_file(
 }
 
 pub mod async_ {
-	pub use super::*;
+	use super::*;
 	pub async fn parse_decl_file_async(
 		src: &str, path: &str, options: ParseOptions, prov: &(dyn DeclProv + Sync),
 	) -> ParseResult<DeclFileBuilder> {

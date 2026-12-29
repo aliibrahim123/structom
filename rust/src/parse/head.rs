@@ -134,7 +134,7 @@ const RICH_FEATS: &[(&str, Rich)] = &[
 	("unitfield", Rich::UNITFIELD),
 ];
 
-pub fn parse_profile(
+pub(crate) fn parse_profile(
 	cur: &mut StrCursor, scope: Option<&mut Scope>, emit_unsupported: bool,
 ) -> (Profile, bool) {
 	let (mut obj, mut bin, mut decl, mut rich) = (None, None, None, None);
@@ -171,7 +171,7 @@ pub fn parse_profile(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnresolvedKind {
+pub(crate) enum UnresolvedKind {
 	NameSpace,
 	Import,
 	Item,
@@ -179,18 +179,18 @@ pub enum UnresolvedKind {
 }
 
 #[derive(Debug, Default)]
-pub struct Scope<'src> {
-	pub namespaces: HashMap<&'src str, DeclFileBox>,
-	pub unnamespaced: Vec<DeclFileBox>,
-	pub top: HashMap<CompactString, (DeclNs, ItemId, u16)>,
+pub(crate) struct Scope<'src> {
+	pub(crate) namespaces: HashMap<&'src str, DeclFileBox>,
+	pub(crate) unnamespaced: Vec<DeclFileBox>,
+	pub(crate) top: HashMap<CompactString, (DeclNs, ItemId, u16)>,
 
-	pub generics: Vec<&'src str>,
+	pub(crate) generics: Vec<&'src str>,
 
-	pub unresolved: HashMap<CompactString, UnresolvedKind>,
-	pub profile: Profile,
+	pub(crate) unresolved: HashMap<CompactString, UnresolvedKind>,
+	pub(crate) profile: Profile,
 }
 impl Scope<'_> {
-	pub fn new(profile: Profile) -> Self {
+	pub(crate) fn new(profile: Profile) -> Self {
 		Self { profile, ..Default::default() }
 	}
 }
@@ -313,7 +313,7 @@ fn add_import<'src>(
 	}
 }
 
-pub fn resolve_head<'src>(
+pub(crate) fn resolve_head<'src>(
 	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) -> Result<Metadata, ()> {
 	let (metadata, imports) = parse_head(cur, scope)?;
@@ -330,7 +330,7 @@ pub fn resolve_head<'src>(
 	Ok(metadata)
 }
 
-pub async fn resolve_head_async<'src>(
+pub(crate) async fn resolve_head_async<'src>(
 	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &(dyn DeclProv + Sync),
 ) -> Result<Metadata, ()> {
 	let (metadata, imports) = parse_head(cur, scope)?;

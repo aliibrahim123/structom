@@ -21,7 +21,7 @@ mod nb;
 mod rich;
 
 pub use crate::value::{
-	compound::{Annotated, Struct, Variant},
+	compound::{Annotated, NotFound, Struct, Variant},
 	map::Map,
 	nb::{Float, Int, Uint},
 	rich::{Bint, Color, Dec, Dur, Inst, Uuid},
@@ -207,7 +207,7 @@ fn common_typeid<'a>(mut iter: impl Iterator<Item = &'a Value>) -> TypeId {
 	}
 }
 impl Display for Value {
-	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+	fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		todo!()
 	}
 }

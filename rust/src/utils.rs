@@ -7,7 +7,7 @@ use core::{
 use alloc_crate::{borrow::Cow, boxed::Box, vec::Vec};
 use thin_vec::ThinVec;
 
-pub trait StrExt {
+pub(crate) trait StrExt {
 	fn char_at(&self, ind: usize) -> Option<char>;
 	fn remove_all(&self, remove: &str, hint: bool) -> Cow<'_, str>;
 }
@@ -22,14 +22,14 @@ impl StrExt for str {
 }
 
 #[cfg(all(feature = "hardened", feature = "std"))]
-pub type Hasher = alloc_crate::hash::RandomState;
+pub(crate) type Hasher = alloc_crate::hash::RandomState;
 
 #[cfg(not(all(feature = "hardened", feature = "std")))]
-pub type Hasher = foldhash::fast::RandomState;
+pub(crate) type Hasher = foldhash::fast::RandomState;
 
-pub type HashMap<K, V> = hashbrown::HashMap<K, V, Hasher>;
+pub(crate) type HashMap<K, V> = hashbrown::HashMap<K, V, Hasher>;
 
-pub trait VecLike<T> {
+pub(crate) trait VecLike<T> {
 	fn push(&mut self, val: T);
 }
 impl<T> VecLike<T> for Vec<T> {
@@ -113,7 +113,7 @@ macro_rules! bit_flag {
 pub(crate) use bit_flag;
 
 #[derive(Debug)]
-pub struct OnceBox<T> {
+pub(crate) struct OnceBox<T> {
 	ptr: AtomicPtr<T>,
 	_owns: PhantomData<Option<Box<T>>>,
 }
@@ -121,11 +121,11 @@ pub struct OnceBox<T> {
 unsafe impl<T: Send + Sync> Sync for OnceBox<T> {}
 
 impl<T> OnceBox<T> {
-	pub const fn new() -> Self {
+	pub(crate) const fn new() -> Self {
 		Self { ptr: AtomicPtr::new(ptr::null_mut()), _owns: PhantomData }
 	}
 
-	pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+	pub(crate) fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
 		let mut current = self.ptr.load(Ordering::Acquire);
 		if current.is_null() {
 			let new = Box::into_raw(Box::new(init()));

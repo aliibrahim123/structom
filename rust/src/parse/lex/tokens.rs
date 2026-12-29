@@ -1,25 +1,24 @@
 use alloc_crate::vec::Vec;
-use gramex::derive_slice_matchable;
 
 use crate::utils::OnceBox;
 
 #[derive(Debug)]
-pub struct Source<'a> {
-	pub str: &'a str,
-	pub path: &'a str,
-	pub line_poses: OnceBox<Vec<usize>>,
+pub(crate) struct Source<'a> {
+	pub(crate) str: &'a str,
+	pub(crate) path: &'a str,
+	pub(crate) line_poses: OnceBox<Vec<usize>>,
 }
 impl Source<'_> {
-	pub fn new<'a>(str: &'a str, path: &'a str) -> Source<'a> {
+	pub(crate) fn new<'a>(str: &'a str, path: &'a str) -> Source<'a> {
 		Source { str, path, line_poses: OnceBox::new() }
 	}
-	pub fn source_of(&self, span: Span) -> &str {
+	pub(crate) fn source_of(&self, span: Span) -> &str {
 		&self.str[span.start()..span.end()]
 	}
 	fn init_line_poses(&self) -> Vec<usize> {
 		self.str.match_indices('\n').map(|(ind, _)| ind).collect()
 	}
-	pub fn pos_of(&self, ind: usize) -> (usize, usize) {
+	pub(crate) fn pos_of(&self, ind: usize) -> (usize, usize) {
 		let Source { str: src, line_poses, .. } = self;
 		let line_poses = line_poses.get_or_init(|| self.init_line_poses());
 		let nl_before = line_poses.partition_point(|&p| p < ind);
@@ -69,13 +68,13 @@ impl Span {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IntBase {
+pub(crate) enum IntBase {
 	Dec,
 	Bin,
 	Hex,
 }
 impl IntBase {
-	pub fn as_nb(self) -> u32 {
+	pub(crate) fn as_nb(self) -> u32 {
 		match self {
 			Self::Dec => 10,
 			Self::Bin => 2,
@@ -85,14 +84,14 @@ impl IntBase {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sign {
+pub(crate) enum Sign {
 	None,
 	Pos,
 	Neg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FloatKind {
+pub(crate) enum FloatKind {
 	Normal,
 	PosInf,
 	NegInf,
@@ -100,37 +99,23 @@ pub enum FloatKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrKind {
+pub(crate) enum StrKind {
 	Normal,
 	Multiline,
-}
-impl StrKind {
-	pub fn quotes(self) -> &'static str {
-		match self {
-			Self::Normal => "\"",
-			Self::Multiline => "\"\"\"",
-		}
-	}
-	pub fn quote_count(self) -> usize {
-		match self {
-			Self::Normal => 1,
-			Self::Multiline => 3,
-		}
-	}
 }
 
 macro_rules! token_kinds {
 	{$($name:ident $({$($fields:tt)*})?),+} => {
 		#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-		pub enum TokenKind {
+		pub(crate) enum TokenKind {
 			$($name $({$($fields)*})?,)+
 		}
 		#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-		pub enum TokenTag {
+		pub(crate) enum TokenTag {
 			$($name,)+
 		}
 		impl TokenKind {
-			pub fn tag(self) -> TokenTag {
+			pub(crate) fn tag(self) -> TokenTag {
 				match self {
 					$(TokenKind::$name {..} => TokenTag::$name,)+
 				}
@@ -177,13 +162,13 @@ token_kinds! {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Token {
+pub(crate) struct Token {
 	pub kind: TokenKind,
 	pub span: Span,
 }
 impl Token {
-	pub const DUMMY: Token = Token { kind: TokenKind::Dummy, span: Span::EMPTY };
-	pub fn is_block_opener(&self) -> Option<Block> {
+	pub(crate) const DUMMY: Token = Token { kind: TokenKind::Dummy, span: Span::EMPTY };
+	pub(crate) fn is_block_opener(&self) -> Option<Block> {
 		match self.kind {
 			TokenKind::ParenOpen { .. } => Some(Block::Paren),
 			TokenKind::BraceOpen { .. } => Some(Block::Brace),
@@ -192,7 +177,7 @@ impl Token {
 			_ => None,
 		}
 	}
-	pub fn is_block_closer(&self) -> bool {
+	pub(crate) fn is_block_closer(&self) -> bool {
 		match self.kind {
 			TokenKind::ParenClose => true,
 			TokenKind::BraceClose => true,
@@ -201,7 +186,7 @@ impl Token {
 			_ => false,
 		}
 	}
-	pub fn set_close_off(&mut self, off: Option<usize>) {
+	pub(crate) fn set_close_off(&mut self, off: Option<usize>) {
 		let off = off.map(|v| v.try_into().ok()).flatten();
 		match &mut self.kind {
 			TokenKind::ParenOpen { close_off } => *close_off = off,
@@ -211,7 +196,7 @@ impl Token {
 			_ => {}
 		}
 	}
-	pub fn get_close_off(self) -> Option<u32> {
+	pub(crate) fn get_close_off(self) -> Option<u32> {
 		match self.kind {
 			TokenKind::ParenOpen { close_off } => close_off,
 			TokenKind::BraceOpen { close_off } => close_off,
@@ -222,7 +207,7 @@ impl Token {
 	}
 }
 #[derive(Debug, PartialEq, Clone)]
-pub struct Tokens(pub Vec<Token>);
+pub(crate) struct Tokens(pub Vec<Token>);
 impl gramex::MatchAble for Tokens {
 	type Slice<'src> = &'src Tokens;
 	type Token<'src> = &'src Token;
@@ -239,14 +224,14 @@ impl gramex::MatchAble for Tokens {
 	}
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Block {
+pub(crate) enum Block {
 	Brace,
 	Bracket,
 	Paren,
 	Angle,
 }
 impl Block {
-	pub fn delims(&self) -> (char, char) {
+	pub(crate) fn delims(&self) -> (char, char) {
 		match self {
 			Block::Brace => ('{', '}'),
 			Block::Bracket => ('[', ']'),
@@ -254,7 +239,7 @@ impl Block {
 			Block::Angle => ('<', '>'),
 		}
 	}
-	pub fn end(&self) -> TokenKind {
+	pub(crate) fn end(&self) -> TokenKind {
 		match self {
 			Block::Brace => TokenKind::BraceClose,
 			Block::Bracket => TokenKind::BracketClose,
@@ -262,7 +247,7 @@ impl Block {
 			Block::Angle => TokenKind::AngleClose,
 		}
 	}
-	pub fn delim_tags(self) -> (TokenTag, TokenTag) {
+	pub(crate) fn delim_tags(self) -> (TokenTag, TokenTag) {
 		match self {
 			Block::Paren => (TokenTag::ParenOpen, TokenTag::ParenClose),
 			Block::Bracket => (TokenTag::BracketOpen, TokenTag::BracketClose),

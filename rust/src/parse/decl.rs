@@ -29,7 +29,6 @@ use crate::{
 		},
 		head::Scope,
 		lex::{str_cursor::Ident, token_cursor::*, tokens::Block},
-		meta::{self},
 	},
 	value::Value,
 };
@@ -38,10 +37,9 @@ mod body;
 mod directives;
 mod post_process;
 
-struct Context<'other, 'prov> {
+struct Context<'other> {
 	file: &'other mut DeclFileBuilder,
 	post_process: &'other mut Vec<PostProcess>,
-	prov: &'prov dyn DeclProv,
 	scope: &'other Scope<'other>,
 	inner_def_top: &'other mut u16,
 }
@@ -290,7 +288,7 @@ fn parse_root_level_item<'src>(
 	ctx.file.define_reserved(id, item).unwrap();
 }
 
-pub fn parse_decl<'src>(
+pub(super) fn parse_decl<'src>(
 	cur: &mut Cursor<'src, '_>, all_file: bool, file: &mut DeclFileBuilder,
 	scope: &mut Scope<'src>, prov: &dyn DeclProv,
 ) {
@@ -310,8 +308,7 @@ pub fn parse_decl<'src>(
 	let post_process = &mut Vec::new();
 	for mut loc in locations {
 		scope.generics = core::mem::take(&mut loc.generic_params);
-		let mut ctx =
-			Context { file, post_process, scope, prov, inner_def_top: &mut u16::MAX };
+		let mut ctx = Context { file, post_process, scope, inner_def_top: &mut u16::MAX };
 		parse_root_level_item(cur, loc, &mut ctx);
 	}
 	scope.generics = Vec::new();

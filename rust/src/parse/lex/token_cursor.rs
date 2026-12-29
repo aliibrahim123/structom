@@ -17,18 +17,18 @@ use crate::{
 	},
 	utils::VecLike,
 };
-pub use TokenTag::*;
-pub use gramex::cursor::Cursor as _;
+pub(crate) use TokenTag::*;
+pub(crate) use gramex::cursor::Cursor as _;
 
-pub struct Cursor<'src, 'other> {
-	pub tokens: &'src Tokens,
-	pub off: usize,
-	pub src: &'src Source<'src>,
-	pub options: ParseOptions,
-	pub errors: &'other mut Vec<ParseError>,
+pub(crate) struct Cursor<'src, 'other> {
+	pub(crate) tokens: &'src Tokens,
+	pub(crate) off: usize,
+	pub(crate) src: &'src Source<'src>,
+	pub(crate) options: ParseOptions,
+	pub(crate) errors: &'other mut Vec<ParseError>,
 }
 impl<'src, 'other> Cursor<'src, 'other> {
-	pub fn new(
+	pub(crate) fn new(
 		tokens: &'src Tokens, src: &'src Source<'src>, options: ParseOptions,
 		errors: &'other mut Vec<ParseError>,
 	) -> Self {
@@ -74,34 +74,34 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 	}
 }
 impl<'src> Cursor<'src, '_> {
-	pub fn prev(&self) -> Token {
+	pub(crate) fn prev(&self) -> Token {
 		self.tokens.0[self.off - 1]
 	}
-	pub fn span_here(&self) -> Span {
+	pub(crate) fn span_here(&self) -> Span {
 		self.peek().map_or(Span::EMPTY, |t| t.span)
 	}
-	pub fn try_symbol(&mut self, matcher: impl Matcher<Tokens>) -> bool {
+	pub(crate) fn try_symbol(&mut self, matcher: impl Matcher<Tokens>) -> bool {
 		self.try_eat(matcher).is_some()
 	}
-	pub fn test_next(&self, matcher: impl Matcher<Tokens>, next: usize) -> bool {
+	pub(crate) fn test_next(&self, matcher: impl Matcher<Tokens>, next: usize) -> bool {
 		matcher.test(self.input(), &mut (self.off + next))
 	}
-	pub fn ident(&mut self) -> Option<Ident<'src>> {
+	pub(crate) fn ident(&mut self) -> Option<Ident<'src>> {
 		let span = self.eat(Ident).ok()?.span;
 		Some(Ident { val: self.src.source_of(span), span })
 	}
-	pub fn try_ident(&mut self) -> Option<Ident<'src>> {
+	pub(crate) fn try_ident(&mut self) -> Option<Ident<'src>> {
 		let span = self.try_eat(Ident)?.span;
 		Some(Ident { val: self.src.source_of(span), span })
 	}
-	pub fn try_ident_kw(&mut self, name: &str) -> bool {
+	pub(crate) fn try_ident_kw(&mut self, name: &str) -> bool {
 		let matches = self.peek().is_some_and(|token| {
 			token.kind == TokenKind::Ident && self.src.source_of(token.span) == name
 		});
 		matches.then(|| self.skip());
 		matches
 	}
-	pub fn try_str(&mut self) -> Option<Str<'src>> {
+	pub(crate) fn try_str(&mut self) -> Option<Str<'src>> {
 		let Some(&Token { kind: TokenKind::StrTk { kind, unterminated }, span }) =
 			self.peek()
 		else {
@@ -113,13 +113,15 @@ impl<'src> Cursor<'src, '_> {
 			StrKind::Multiline => Some(resolve_str_multiline(self, span, unterminated)),
 		}
 	}
-	pub fn str(&mut self) -> Option<Str<'src>> {
+	pub(crate) fn str(&mut self) -> Option<Str<'src>> {
 		self.try_str().or_else(|| {
 			self.expected("a string");
 			None
 		})
 	}
-	pub fn enter_str<'cur>(&'cur mut self, str: &'cur Str) -> StrCursor<'cur, 'cur> {
+	pub(crate) fn enter_str<'cur>(
+		&'cur mut self, str: &'cur Str,
+	) -> StrCursor<'cur, 'cur> {
 		let Self { src, errors, .. } = self;
 		match &str.val {
 			Cow::Borrowed(_) => {
@@ -129,22 +131,22 @@ impl<'src> Cursor<'src, '_> {
 			Cow::Owned(val) => StrCursor::new_resolved(src, val, str.span, errors),
 		}
 	}
-	pub fn try_int(
+	pub(crate) fn try_int(
 		&mut self, kind: &dyn Display, min: i64, max: u64,
 	) -> Option<(u64, bool, Span)> {
 		self.try_eat(Int).and_then(|token| parse_int(token, kind, min, max, self))
 	}
-	pub fn int(
+	pub(crate) fn int(
 		&mut self, kind: &dyn Display, min: i64, max: u64,
 	) -> Option<(u64, bool, Span)> {
 		self.eat(Int).ok().and_then(|token| parse_int(token, kind, min, max, self))
 	}
-	pub fn comma_unless_end(&mut self) {
+	pub(crate) fn comma_unless_end(&mut self) {
 		if !self.try_symbol(Comma) && !self.peek().is_some_and(|t| t.is_block_closer()) {
 			self.expected(Comma.expected());
 		}
 	}
-	pub fn skip_block(&mut self, block: Block) -> bool {
+	pub(crate) fn skip_block(&mut self, block: Block) -> bool {
 		let (open, close) = block.delim_tags();
 		let Some(close_off) = self.try_eat(open).map(Token::get_close_off) else {
 			return false;
@@ -170,12 +172,12 @@ impl<'src> Cursor<'src, '_> {
 		}
 		true
 	}
-	pub fn skip_until(&mut self, fun: impl Fn(&mut Self) -> bool) {
+	pub(crate) fn skip_until(&mut self, fun: impl Fn(&mut Self) -> bool) {
 		while !fun(self) && !self.is_end() {
 			self.skip();
 		}
 	}
-	pub fn delim_list<T, V: VecLike<T> + Default>(
+	pub(crate) fn delim_list<T, V: VecLike<T> + Default>(
 		&mut self, block: Block, item: impl FnMut(&mut Self) -> Option<T>,
 	) -> V {
 		let (open, _) = block.delim_tags();
@@ -185,7 +187,7 @@ impl<'src> Cursor<'src, '_> {
 		}
 		self.try_delim_list(block, item).unwrap()
 	}
-	pub fn try_delim_list<T, V: VecLike<T> + Default>(
+	pub(crate) fn try_delim_list<T, V: VecLike<T> + Default>(
 		&mut self, block: Block, mut item: impl FnMut(&mut Self) -> Option<T>,
 	) -> Option<V> {
 		let (open, close) = block.delim_tags();
@@ -208,7 +210,7 @@ impl<'src> Cursor<'src, '_> {
 		}
 		Some(items)
 	}
-	pub fn try_delim<T>(
+	pub(crate) fn try_delim<T>(
 		&mut self, block: Block, mut item: impl FnMut(&mut Self) -> Option<T>,
 	) -> Option<T> {
 		let (open, close) = block.delim_tags();
@@ -219,7 +221,7 @@ impl<'src> Cursor<'src, '_> {
 		}
 		item
 	}
-	pub fn delim<T>(
+	pub(crate) fn delim<T>(
 		&mut self, block: Block, mut item: impl FnMut(&mut Self) -> Option<T>,
 	) -> Option<T> {
 		let (open, close) = block.delim_tags();
@@ -231,11 +233,11 @@ impl<'src> Cursor<'src, '_> {
 		item
 	}
 	#[cold]
-	pub fn expected(&mut self, expected: impl Into<Expected>) {
+	pub(crate) fn expected(&mut self, expected: impl Into<Expected>) {
 		_ = <Self as gramex::cursor::Cursor>::expected::<()>(self, expected);
 	}
 	#[cold]
-	pub fn error(&mut self, msg: String, span: Span) {
+	pub(crate) fn error(&mut self, msg: String, span: Span) {
 		self.errors.push(ParseError::new(msg, span, self.src));
 	}
 }

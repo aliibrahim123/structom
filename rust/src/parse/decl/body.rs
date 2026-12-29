@@ -26,7 +26,7 @@ use crate::{
 	value::Value,
 };
 
-pub fn report_fielded_directives(
+pub(super) fn report_fielded_directives(
 	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 ) {
 	if let Some(span) = fixed {
@@ -131,7 +131,7 @@ fn parse_fields(
 
 	(Body::Fields(fields), defaults)
 }
-pub fn parse_body(
+pub(super) fn parse_body(
 	cur: &mut Cursor, fixed: Option<Span>, tree: Option<(Ident, Span)>,
 	ctx: &mut Context, parent: Option<&Ident>,
 ) -> Option<(Body, Vec<FieldDefault>)> {
@@ -219,7 +219,7 @@ fn parse_tag_type(cur: &mut Cursor) -> TagType {
 	.unwrap_or(TagType::Auto)
 }
 
-pub fn parse_union_body(
+pub(super) fn parse_union_body(
 	cur: &mut Cursor, ctx: &mut Context,
 ) -> (Union, Vec<VarPostProc>) {
 	let tag_type = parse_tag_type(cur);
@@ -232,7 +232,7 @@ pub fn parse_union_body(
 	(union, vars_procs)
 }
 
-pub fn parse_item_body(
+pub(super) fn parse_item_body(
 	cur: &mut Cursor, kind: ItemKind, name: &Ident, fixed: Option<Span>,
 	tree: Option<(Ident, Span)>, ctx: &mut Context,
 ) -> (Item, Vec<FieldDefault>, Vec<VarPostProc>) {

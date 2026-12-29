@@ -61,3 +61,4 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 clippy.pedantic = "deny"
+rust.unreachable_pub = "warn"

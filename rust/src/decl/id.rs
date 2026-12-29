@@ -99,10 +99,10 @@ enum IdIndex {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ItemStore<T, const MAX_ID: u32, const COUNT_AFTER: bool> {
-	pub items: Vec<T>,
+	pub(crate) items: Vec<T>,
 	id_index: IdIndex,
 	name_index: HashMap<CompactString, u32>,
-	pub id_counter: u32,
+	pub(crate) id_counter: u32,
 }
 impl<T, const MAX: u32, const COUNT_AFTER: bool> Default
 	for ItemStore<T, MAX, COUNT_AFTER>
@@ -119,10 +119,10 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> Default
 impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> {
 	const UNASSIGNED_INDEX: u32 = u32::MAX;
 	const HASHMAP_THRESHOLD: u32 = 32;
-	pub fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		Self::default()
 	}
-	pub fn has_index(&self, id: u32) -> bool {
+	pub(crate) fn has_index(&self, id: u32) -> bool {
 		match &self.id_index {
 			IdIndex::Sparse(map) => {
 				map.get(id as usize).is_some_and(|i| *i != Self::UNASSIGNED_INDEX)
@@ -130,7 +130,7 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 			IdIndex::Map(map) => map.contains_key(&id),
 		}
 	}
-	pub fn get_index(&self, id: u32) -> Option<u32> {
+	pub(crate) fn get_index(&self, id: u32) -> Option<u32> {
 		match &self.id_index {
 			IdIndex::Sparse(map) => {
 				map.get(id as usize).filter(|id| **id != Self::UNASSIGNED_INDEX).copied()
@@ -138,7 +138,7 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 			IdIndex::Map(map) => map.get(&id).copied(),
 		}
 	}
-	pub fn add_index(&mut self, id: u32, index: u32) {
+	pub(crate) fn add_index(&mut self, id: u32, index: u32) {
 		match &mut self.id_index {
 			IdIndex::Sparse(map) => {
 				if id > map.len() as u32
@@ -162,7 +162,7 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 			}
 		}
 	}
-	pub fn add(
+	pub(crate) fn add(
 		&mut self, name: CompactString, item: T,
 	) -> Result<(&mut T, u32), (T, AssignError)> {
 		while self.has_index(self.id_counter) {
@@ -174,7 +174,7 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 
 		self.insert(name, item, self.id_counter)
 	}
-	pub fn add_at(
+	pub(crate) fn add_at(
 		&mut self, name: CompactString, item: T, id: usize,
 	) -> Result<(&mut T, u32), (T, AssignError)> {
 		if id > MAX as usize {
@@ -205,13 +205,13 @@ impl<T, const MAX: u32, const COUNT_AFTER: bool> ItemStore<T, MAX, COUNT_AFTER> 
 		self.add_index(id, self.items.len() as u32);
 		Ok((self.items.push_mut(item), id))
 	}
-	pub fn get_by_id(&self, tag: u32) -> Option<&T> {
+	pub(crate) fn get_by_id(&self, tag: u32) -> Option<&T> {
 		self.get_index(tag).and_then(|i| self.items.get(i as usize))
 	}
-	pub fn get_by_id_mut(&mut self, tag: u32) -> Option<&mut T> {
+	pub(crate) fn get_by_id_mut(&mut self, tag: u32) -> Option<&mut T> {
 		self.get_index(tag).and_then(|i| self.items.get_mut(i as usize))
 	}
-	pub fn get_by_name(&self, name: &str) -> Option<&T> {
+	pub(crate) fn get_by_name(&self, name: &str) -> Option<&T> {
 		self.name_index.get(name).and_then(|i| self.items.get(*i as usize))
 	}
 }

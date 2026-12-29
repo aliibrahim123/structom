@@ -36,29 +36,29 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub struct FieldDefault {
-	pub id: FieldId,
-	pub offset: usize,
-	pub value: Value,
+pub(super) struct FieldDefault {
+	pub(super) id: FieldId,
+	pub(super) offset: usize,
+	pub(super) value: Value,
 }
 
 #[derive(Debug)]
-pub struct VarPostProc {
-	pub tag: VariantTag,
-	pub rich: PostRichDirectives,
-	pub fields_defaults: Vec<FieldDefault>,
+pub(super) struct VarPostProc {
+	pub(super) tag: VariantTag,
+	pub(super) rich: PostRichDirectives,
+	pub(super) fields_defaults: Vec<FieldDefault>,
 }
 
 #[derive(Debug)]
-pub struct PostProcess {
-	pub id: ItemId,
-	pub default: Option<(usize, Value)>,
-	pub rich: PostRichDirectives,
-	pub fields_defaults: Vec<FieldDefault>,
-	pub variants_procs: Vec<VarPostProc>,
+pub(super) struct PostProcess {
+	pub(super) id: ItemId,
+	pub(super) default: Option<(usize, Value)>,
+	pub(super) rich: PostRichDirectives,
+	pub(super) fields_defaults: Vec<FieldDefault>,
+	pub(super) variants_procs: Vec<VarPostProc>,
 }
 impl PostProcess {
-	pub fn is_some(&self) -> bool {
+	pub(super) fn is_some(&self) -> bool {
 		self.default.is_some()
 			|| self.rich.is_some()
 			|| !self.fields_defaults.is_empty()
@@ -267,7 +267,7 @@ fn resolve_rich(
 		resolve_unitfield(cur, body, file, scope, span, owner);
 	}
 }
-pub fn rich_post_process(
+pub(super) fn rich_post_process(
 	cur: &mut Cursor, process: &PostProcess, file: &mut DeclFileBuilder,
 	scope: &mut Scope, prov: &dyn DeclProv,
 ) {
@@ -292,7 +292,7 @@ fn resolve_fields_defaults(
 		}
 	}
 }
-pub fn resolve_defaults(
+pub(super) fn resolve_defaults(
 	cur: &mut Cursor, process: &mut PostProcess, file: &mut DeclFileBuilder,
 	scope: &mut Scope, prov: &dyn DeclProv,
 ) {
@@ -327,7 +327,7 @@ fn commit_fields_defaults(defaults: &mut [FieldDefault], mut fields: SoftMut<Fie
 		fields.reborrow().field_mut(*id).unwrap().set_default_value(mem::take(value));
 	}
 }
-pub fn commit_defaults(process: &mut PostProcess, file: &mut DeclFileBuilder) {
+pub(super) fn commit_defaults(process: &mut PostProcess, file: &mut DeclFileBuilder) {
 	let PostProcess { id: item_id, default, fields_defaults, variants_procs, .. } =
 		process;
 	let mut item = file.soft_mut_item(*item_id).unwrap();

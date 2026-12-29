@@ -76,7 +76,7 @@ fn skip_underscores(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) {
 	}
 }
 
-pub fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) -> (u32, bool) {
+pub(crate) fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) -> (u32, bool) {
 	let mut dg_count = if cur.eat(dg).is_ok() { 1 } else { 0 };
 	let mut has_dash = cur.try_char('_');
 	skip_underscores(cur, dg);
@@ -91,7 +91,7 @@ pub fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) -> (u32, 
 	(dg_count, has_dash)
 }
 
-pub fn parse_int_base(cur: &mut StrCursor, sign: Option<Sign>) -> Option<TokenKind> {
+pub(crate) fn parse_int_base(cur: &mut StrCursor, sign: Option<Sign>) -> Option<TokenKind> {
 	let sign = match sign {
 		Some(sign) => sign,
 		None if cur.try_char('-') => Sign::Neg,
@@ -130,7 +130,7 @@ fn parse_int(cur: &mut StrCursor, tokens: &mut Vec<Token>, sign: Sign, start: us
 
 	tokens.push(Token { kind, span: Span::new(start, cur.off()) });
 }
-pub fn parse_float_base(
+pub(crate) fn parse_float_base(
 	cur: &mut StrCursor, prev_stat: Option<bool>,
 ) -> Option<TokenKind> {
 	let (dg_count, mut has_dash) = match prev_stat {
@@ -241,7 +241,7 @@ fn parse_ident(cur: &mut StrCursor, tokens: &mut Vec<Token>) {
 	}
 }
 
-pub fn tokenize(cur: &mut StrCursor) -> Result<Tokens, ()> {
+pub(crate) fn tokenize(cur: &mut StrCursor) -> Result<Tokens, ()> {
 	if cfg!(not(feature = "large-span")) && cur.slice.len() >= u32::MAX as usize {
 		cur.error("file too large, turn on `large-span` feature".into(), Span::EMPTY);
 		return Err(());
