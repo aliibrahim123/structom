@@ -1,6 +1,10 @@
-use core::ops::{BitAnd, BitOr, Shl, Shr};
+use core::{
+	marker::PhantomData,
+	ptr,
+	sync::atomic::{AtomicPtr, Ordering},
+};
 
-use alloc_crate::{borrow::Cow, vec::Vec};
+use alloc_crate::{borrow::Cow, boxed::Box, vec::Vec};
 use thin_vec::ThinVec;
 
 pub trait StrExt {
@@ -42,13 +46,71 @@ impl<T> VecLike<T> for () {
 	fn push(&mut self, _val: T) {}
 }
 
-use core::{
-	marker::PhantomData,
-	ptr,
-	sync::atomic::{AtomicPtr, Ordering},
-};
-
-use alloc_crate::boxed::Box;
+macro_rules! bit_flag {
+	($name:ident($word:ty){$NONE:ident, $($vis:vis $flag:ident($get:ident)),*}) => {
+		#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+		pub struct $name($word);
+		impl $name {
+			const $NONE: Self = Self(0);
+			const ALL: Self = Self($(Self::$flag.0)|*);
+			bit_flag!(@first $($vis $flag($get))*);
+		}
+		impl core::ops::Not for $name {
+			type Output = Self;
+			fn not(self) -> Self::Output {
+				Self(!self.0 & Self::ALL.0)
+			}
+		}
+		impl core::ops::BitOr for $name {
+			type Output = Self;
+			fn bitor(self, rhs: Self) -> Self::Output {
+				Self(self.0 | rhs.0)
+			}
+		}
+		impl core::ops::BitOrAssign for $name {
+			fn bitor_assign(&mut self, rhs: $name) {
+				self.0 |= rhs.0
+			}
+		}
+		impl core::ops::BitAnd for $name {
+			type Output = Self;
+			fn bitand(self, rhs: Self) -> Self::Output {
+				Self(self.0 & rhs.0)
+			}
+		}
+		impl core::ops::BitAndAssign for $name {
+			fn bitand_assign(&mut self, rhs: $name) {
+				self.0 &= rhs.0
+			}
+		}
+		impl core::fmt::Debug for $name {
+			fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+				let mut is_first = true;
+				$(if self.$get() {
+					if !is_first { f.write_str(" | ")? }
+					is_first = false;
+					f.write_str(stringify!($flag))?;
+				})*
+				Ok(())
+			}
+		}
+	};
+	(@first $vis:vis $flag:ident($get:ident) $($($rest:tt)+)?) => {
+		$vis const $flag: Self = Self(1);
+		$vis fn $get(self) -> bool {
+			self.0 & Self::$flag.0 != 0
+		}
+		$(bit_flag!(@rest $flag $($rest)* );)?
+	};
+	(@rest $prev:ident $vis:vis $flag:ident($get:ident) $($($rest:tt)+)?) => {
+		$vis const $flag: Self = Self(Self::$prev.0 << 1);
+		$vis fn $get(self) -> bool {
+			self.0 & Self::$flag.0 != 0
+		}
+		$(bit_flag!(@rest $flag $($rest)* );)?
+	}
+}
+pub(crate) use bit_flag;
 
 #[derive(Debug)]
 pub struct OnceBox<T> {

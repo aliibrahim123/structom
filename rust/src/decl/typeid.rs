@@ -4,7 +4,7 @@ use core::{
 	num::NonZeroU16,
 };
 
-use alloc_crate::{borrow::Cow, prelude::v1::format, vec::Vec};
+use alloc_crate::{borrow::Cow, format, vec::Vec};
 use thin_vec::ThinVec;
 
 use crate::{

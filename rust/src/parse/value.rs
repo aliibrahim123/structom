@@ -37,7 +37,7 @@ use crate::{
 	utils::StrExt,
 	value::{Bint, Color, Dec, Dur, Float, Inst, Int, Struct, Uint, Uuid, Value},
 };
-use alloc_crate::prelude::v1::vec;
+use alloc_crate::vec;
 use alloc_crate::{
 	borrow::Cow,
 	boxed::Box,

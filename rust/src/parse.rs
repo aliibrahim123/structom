@@ -6,10 +6,7 @@ mod meta;
 mod typespec;
 mod value;
 
-use core::{
-	num::NonZeroU16,
-	ops::{BitAnd, BitOr},
-};
+use core::num::NonZeroU16;
 
 use alloc_crate::vec::Vec;
 use gramex::cursor::Cursor as _;
@@ -29,6 +26,7 @@ use crate::{
 		},
 	},
 	profile::Profile,
+	utils::bit_flag,
 	value::Value,
 };
 pub use {
@@ -36,106 +34,17 @@ pub use {
 	lex::tokens::Span,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ValueAnnot(u8);
-impl ValueAnnot {
-	const METADATA_BIT: u8 = 0b00000001;
-	const TYPEID_BIT: u8 = 0b00000010;
-	const SPAN_BIT: u8 = 0b00000100;
-	pub const NONE: Self = Self(0);
-	pub const METADATA: Self = Self(Self::METADATA_BIT);
-	pub const TYPEID: Self = Self(Self::TYPEID_BIT);
-	pub const SPAN: Self = Self(Self::SPAN_BIT);
-	pub fn metadata(self) -> bool {
-		self.0 & Self::METADATA_BIT != 0
-	}
-	pub fn typeid(self) -> bool {
-		self.0 & Self::TYPEID_BIT != 0
-	}
-	pub fn span(self) -> bool {
-		self.0 & Self::SPAN_BIT != 0
-	}
-}
-impl BitOr for ValueAnnot {
-	type Output = Self;
-	fn bitor(self, rhs: Self) -> Self::Output {
-		Self(self.0 | rhs.0)
-	}
-}
-impl BitAnd for ValueAnnot {
-	type Output = Self;
-	fn bitand(self, rhs: Self) -> Self::Output {
-		Self(self.0 & rhs.0)
-	}
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DeclAnnot(u8);
-impl DeclAnnot {
-	const METADATA_BIT: u8 = 0b00000001;
-	const SPAN_BIT: u8 = 0b00000100;
-	pub const NONE: Self = Self(0);
-	pub const METADATA: Self = Self(Self::METADATA_BIT);
-	pub const SPAN: Self = Self(Self::SPAN_BIT);
-	pub fn metadata(self) -> bool {
-		self.0 & Self::METADATA_BIT != 0
-	}
-	pub fn span(self) -> bool {
-		self.0 & Self::SPAN_BIT != 0
-	}
-}
-impl BitOr for DeclAnnot {
-	type Output = Self;
-	fn bitor(self, rhs: Self) -> Self::Output {
-		Self(self.0 | rhs.0)
-	}
-}
-impl BitAnd for DeclAnnot {
-	type Output = Self;
-	fn bitand(self, rhs: Self) -> Self::Output {
-		Self(self.0 & rhs.0)
-	}
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SchemeStrictness(u8);
-impl SchemeStrictness {
-	const UNDEFINED_FIELDS_BIT: u8 = 0b00000001;
-	const AUTO_IDS_BIT: u8 = 0b00000010;
-	const AUTO_TAG_TYPE_BIT: u8 = 0b00000100;
-	pub const STRICT: Self = Self(0);
-	pub const LOSS: Self = Self(0b11111111);
-	pub const UNDEFINED_FIELDS: Self = Self(Self::UNDEFINED_FIELDS_BIT);
-	pub const AUTO_IDS: Self = Self(Self::AUTO_IDS_BIT);
-	pub const AUTO_TAG_TYPE: Self = Self(Self::AUTO_TAG_TYPE_BIT);
-	pub fn undefined_fields(self) -> bool {
-		self.0 & Self::UNDEFINED_FIELDS_BIT != 0
-	}
-	pub fn auto_ids(self) -> bool {
-		self.0 & Self::AUTO_IDS_BIT != 0
-	}
-	pub fn auto_tag_type(self) -> bool {
-		self.0 & Self::AUTO_TAG_TYPE_BIT != 0
-	}
-}
-impl BitOr for SchemeStrictness {
-	type Output = Self;
-	fn bitor(self, rhs: Self) -> Self::Output {
-		Self(self.0 | rhs.0)
-	}
-}
-impl BitAnd for SchemeStrictness {
-	type Output = Self;
-	fn bitand(self, rhs: Self) -> Self::Output {
-		Self(self.0 & rhs.0)
-	}
-}
+bit_flag!(ValueAnnot(u8){ NONE, pub METADATA(metadata), pub TYPEID(typeid), pub SPAN(span) });
+bit_flag!(DeclAnnot(u8){ NONE, pub METADATA(metadata), pub SPAN(span) });
+bit_flag!(SchemeStrictness(u8){
+	LOSS, pub UNDEFINED_FIELDS(undefined_fields), pub AUTO_IDS(auto_ids), pub AUTO_TAG_TYPE(auto_tag_type)
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseOptions {
 	pub decl_annot: DeclAnnot,
 	pub value_annot: ValueAnnot,
-	pub default_profile: Profile,
+	pub base_profile: Profile,
 	pub allowed_profile: Profile,
 	pub max_depth: Option<NonZeroU16>,
 	pub max_errors: Option<NonZeroU16>,
@@ -148,7 +57,7 @@ impl Default for ParseOptions {
 		Self {
 			decl_annot: DeclAnnot::NONE,
 			value_annot: ValueAnnot::NONE,
-			default_profile: Profile::default(),
+			base_profile: Profile::default(),
 			allowed_profile: Profile::supported(),
 			max_depth: Some(128.try_into().unwrap()),
 			max_errors: Some(64.try_into().unwrap()),
@@ -169,7 +78,7 @@ fn parse_logic<T>(
 		return ParseResult::new(value, errors);
 	};
 	let mut cur = Cursor::new(&tokens, &src, options, &mut errors);
-	let mut scope = Scope::default();
+	let mut scope = Scope::new(cur.options.base_profile);
 	let Ok(metadata) = resolve_head(&mut cur, &mut scope, prov) else {
 		return ParseResult::new(value, errors);
 	};

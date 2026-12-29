@@ -135,12 +135,11 @@ const RICH_FEATS: &[(&str, Rich)] = &[
 ];
 
 pub fn parse_profile(
-	cur: &mut StrCursor, unresolved: Option<&mut HashMap<CompactString, UnresolvedKind>>,
-	emit_unsupported: bool,
+	cur: &mut StrCursor, scope: Option<&mut Scope>, emit_unsupported: bool,
 ) -> (Profile, bool) {
 	let (mut obj, mut bin, mut decl, mut rich) = (None, None, None, None);
 	let (mut unkown_normal, mut unknown_rich) = if emit_unsupported {
-		(UnknownFeat::Error, UnknownFeat::Collect(unresolved.unwrap()))
+		(UnknownFeat::Error, UnknownFeat::Collect(&mut scope.unwrap().unresolved))
 	} else {
 		(UnknownFeat::Ignore, UnknownFeat::Ignore)
 	};
@@ -190,6 +189,11 @@ pub struct Scope<'src> {
 	pub unresolved: HashMap<CompactString, UnresolvedKind>,
 	pub profile: Profile,
 }
+impl Scope<'_> {
+	pub fn new(profile: Profile) -> Self {
+		Self { profile, ..Default::default() }
+	}
+}
 
 fn parse_head<'src>(
 	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>,
@@ -208,12 +212,10 @@ fn parse_head<'src>(
 			Directive::Profile => {
 				if cur.delim(Block::Paren, |cur| {
 					let str = cur.str()?;
-					let (request, unsuported) = parse_profile(
-						&mut cur.enter_str(&str),
-						Some(&mut scope.unresolved),
-						true,
-					);
-					let supported = Profile::supported().with_bin(None);
+					let (request, unsuported) =
+						parse_profile(&mut cur.enter_str(&str), Some(scope), true);
+					let request = request.with_bin(None);
+					let supported = cur.options.allowed_profile;
 					scope.profile |= request;
 					if !supported.supports(request) {
 						cur.error(format!("unsupported profile \"{str}\""), str.span);

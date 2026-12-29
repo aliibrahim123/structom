@@ -1,5 +1,3 @@
-use core::sync::atomic::{AtomicPtr, Ordering};
-
 use alloc_crate::sync::Arc;
 
 use crate::decl::{DeclFile, file::DeclFileBuilder};

@@ -96,9 +96,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "gramex"
-version = "0.2.11"
+version = "0.2.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3389c78e56636acee9bdae61d3d66b6e1d9684ce3471789f74a86745bc367e46"
+checksum = "87f20a9dc21cc8ea1b5c6328b11343be30131b4b2592e41951fa214a2e015435"
 dependencies = [
  "gramex-macro",
  "lean_string",

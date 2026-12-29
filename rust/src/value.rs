@@ -3,7 +3,7 @@ use core::{
 	hash::Hash,
 };
 
-use alloc_crate::{boxed::Box, prelude::v1::vec, string::String, vec::Vec};
+use alloc_crate::{boxed::Box, string::String, vec, vec::Vec};
 use compact_str::CompactString;
 
 use crate::{

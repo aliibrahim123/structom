@@ -1,100 +1,88 @@
 use core::{
-	fmt::{Debug, Display, Write},
-	ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not},
+	fmt::{Display, Write},
+	ops::{BitAnd, BitOr, BitOrAssign, Not},
 };
 
-macro_rules! bit_markers {
-	($first:ident $(, $rest:ident)* $(,)?) => {
-    	pub const $first: u16 = 1;
-    	bit_markers!(#next $first; $($rest),*);
-    };
-    (#next $prev:ident; $cur:ident $(, $rest:ident)*) => {
-    	pub const $cur: u16 = $prev << 1;
-    	bit_markers!(#next $cur; $($rest),*);
-    };
-    (#next $prev:ident;) => {};
-}
+use crate::utils::bit_flag;
 
-mod fields {
-	bit_markers![
-		OBJ,
-		BIN,
-		BIN_SEG,
-		DECL,
-		DECL_GEN,
-		RICH,
-		RICH_UUID,
-		RICH_INST,
-		RICH_DUR,
-		RICH_BINT,
-		RICH_DEC,
-		RICH_COLOR,
-		RICH_BITFIELD,
-		RICH_UNITFIELD
-	];
-	pub const OBJ_GRP: u16 = OBJ;
-	pub const BIN_GRP: u16 = BIN | BIN_SEG;
-	pub const DECL_GRP: u16 = DECL | DECL_GEN;
-	pub const RICH_GRP: u16 = RICH
-		| RICH_UUID
-		| RICH_INST
-		| RICH_DUR
-		| RICH_BINT
-		| RICH_DEC
-		| RICH_COLOR
-		| RICH_BITFIELD
-		| RICH_UNITFIELD;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Profile(u16);
+bit_flag! { Profile(u16) {
+	NONE,
+	OBJ(has_obj),
+	BIN(has_bin),
+	BIN_SEG(has_bin_seg),
+	DECL(has_decl),
+	DECL_GEN(has_decl_gen),
+	RICH(has_rich),
+	RICH_UUID(has_rich_uuid),
+	RICH_INST(has_rich_inst),
+	RICH_DUR(has_rich_dur),
+	RICH_BINT(has_rich_bint),
+	RICH_DEC(has_rich_dec),
+	RICH_COLOR(has_rich_color),
+	RICH_BITFIELD(has_rich_bitfield),
+	RICH_UNITFIELD(has_rich_unitfield)
+}}
 
 impl Profile {
+	const OBJ_GRP: u16 = Self::OBJ.0;
+	const BIN_GRP: u16 = Self::BIN.0 | Self::BIN_SEG.0;
+	const DECL_GRP: u16 = Self::DECL.0 | Self::DECL_GEN.0;
+	const RICH_GRP: u16 = Self::RICH.0
+		| Self::RICH_UUID.0
+		| Self::RICH_INST.0
+		| Self::RICH_DUR.0
+		| Self::RICH_BINT.0
+		| Self::RICH_DEC.0
+		| Self::RICH_COLOR.0
+		| Self::RICH_BITFIELD.0
+		| Self::RICH_UNITFIELD.0;
+
 	pub fn new() -> Self {
 		Self::default()
 	}
 
 	pub const fn supported() -> Self {
-		let value = if cfg!(feature = "parse") { fields::OBJ } else { 0 }
-			| if cfg!(feature = "bin") { fields::BIN | fields::BIN_SEG } else { 0 }
-			| (fields::DECL | fields::DECL_GEN | fields::RICH)
-			| (fields::RICH_UUID | fields::RICH_INST | fields::RICH_DUR)
-			| (fields::RICH_BINT | fields::RICH_DEC | fields::RICH_COLOR)
-			| if cfg!(feature = "rich-bitfield") { fields::RICH_BITFIELD } else { 0 }
-			| if cfg!(feature = "rich-unitfield") { fields::RICH_UNITFIELD } else { 0 };
+		let value = if cfg!(feature = "parse") { Self::OBJ.0 } else { 0 }
+			| if cfg!(feature = "bin") { Self::BIN.0 | Self::BIN_SEG.0 } else { 0 }
+			| (Self::DECL.0 | Self::DECL_GEN.0 | Self::RICH.0)
+			| (Self::RICH_UUID.0 | Self::RICH_INST.0 | Self::RICH_DUR.0)
+			| (Self::RICH_BINT.0 | Self::RICH_DEC.0 | Self::RICH_COLOR.0)
+			| if cfg!(feature = "rich-bitfield") { Self::RICH_BITFIELD.0 } else { 0 }
+			| if cfg!(feature = "rich-unitfield") { Self::RICH_UNITFIELD.0 } else { 0 };
 		Self(value)
 	}
+
 	pub fn supports(self, required: Profile) -> bool {
-		self.0 & required.0 == required.0
+		(self & required) == required
 	}
 
 	pub fn obj(self) -> Option<Obj> {
-		(self.0 & fields::OBJ != 0).then_some(Obj(self.0 & fields::OBJ_GRP))
+		self.has_obj().then_some(Obj(self.0 & Self::OBJ_GRP))
 	}
 	pub fn bin(self) -> Option<Bin> {
-		(self.0 & fields::BIN != 0).then_some(Bin(self.0 & fields::BIN_GRP))
+		self.has_bin().then_some(Bin(self.0 & Self::BIN_GRP))
 	}
 	pub fn decl(self) -> Option<Decl> {
-		(self.0 & fields::DECL != 0).then_some(Decl(self.0 & fields::DECL_GRP))
+		self.has_decl().then_some(Decl(self.0 & Self::DECL_GRP))
 	}
 	pub fn rich(self) -> Option<Rich> {
-		(self.0 & fields::RICH != 0).then_some(Rich(self.0 & fields::RICH_GRP))
+		self.has_rich().then_some(Rich(self.0 & Self::RICH_GRP))
 	}
 
 	pub fn with_obj(mut self, obj: Option<Obj>) -> Self {
-		self.0 = (self.0 & !fields::OBJ_GRP) | obj.map_or(0, |o| o.0);
+		self.0 = (self.0 & !Self::OBJ_GRP) | obj.map_or(0, |o| o.0);
 		self
 	}
 	pub fn with_bin(mut self, bin: Option<Bin>) -> Self {
-		self.0 = (self.0 & !fields::BIN_GRP) | bin.map_or(0, |b| b.0);
+		self.0 = (self.0 & !Self::BIN_GRP) | bin.map_or(0, |b| b.0);
 		self
 	}
 	pub fn with_decl(mut self, decl: Option<Decl>) -> Self {
-		self.0 = (self.0 & !fields::DECL_GRP) | decl.map_or(0, |d| d.0);
+		self.0 = (self.0 & !Self::DECL_GRP) | decl.map_or(0, |d| d.0);
 		self
 	}
 	pub fn with_rich(mut self, rich: Option<Rich>) -> Self {
-		self.0 = (self.0 & !fields::RICH_GRP) | rich.map_or(0, |r| r.0);
+		self.0 = (self.0 & !Self::RICH_GRP) | rich.map_or(0, |r| r.0);
 		self
 	}
 }
@@ -122,32 +110,9 @@ fn write_group(
 	Ok(())
 }
 
-impl BitOr for Profile {
-	type Output = Self;
-	fn bitor(self, rhs: Self) -> Self::Output {
-		Self(self.0 | rhs.0)
-	}
-}
-impl BitOrAssign for Profile {
-	fn bitor_assign(&mut self, rhs: Self) {
-		self.0 |= rhs.0;
-	}
-}
-impl BitAnd for Profile {
-	type Output = Self;
-	fn bitand(self, rhs: Self) -> Self::Output {
-		Self(self.0 & rhs.0)
-	}
-}
-impl BitAndAssign for Profile {
-	fn bitand_assign(&mut self, rhs: Self) {
-		self.0 &= rhs.0;
-	}
-}
-
 macro_rules! group {
 	(struct $name:ident, $display_name:literal, $flag_field:ident, $group_field:ident,
-		[$(($feat:ident, $feat_display:literal, $feat_flag:ident, $feat_const:ident)),*]
+		[$(($feat:ident, $feat_flag:ident, $feat_const:ident)),*]
 	) => {
 		#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 		pub struct $name(u16);
@@ -156,20 +121,20 @@ macro_rules! group {
 				Self::default()
 			}
 
-			$(pub const $feat_const: Self = Self(fields::$feat_flag | fields::$flag_field);)*
+			$(pub const $feat_const: Self = Self(Profile::$feat_flag.0 | Profile::$flag_field.0);)*
 			$(pub fn $feat(self) -> bool {
-				self.0 & fields::$feat_flag != 0
+				self.0 & Profile::$feat_flag.0 != 0
 			})*
 		}
 		impl Default for $name {
 			fn default() -> Self {
-				Self(fields::$flag_field)
+				Self(Profile::$flag_field.0)
 			}
 		}
 		impl Not for $name {
 			type Output = Self;
 			fn not(self) -> Self::Output {
-				Self(!self.0 & fields::$group_field | fields::$flag_field)
+				Self(!self.0 & Profile::$group_field | Profile::$flag_field.0)
 			}
 		}
 		impl BitOr for $name {
@@ -207,10 +172,10 @@ macro_rules! group {
 			#[allow(unused)]
 			fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 				f.write_str($display_name)?;
-				if self.0 != fields::$flag_field {
+				if self.0 != Profile::$flag_field.0 {
 					f.write_char('{')?;
 					let mut first = true;
-					$(write_feat(f, $feat_display, self.$feat(), &mut first)?;)*
+					$(write_feat(f, stringify!($feat_display), self.$feat(), &mut first)?;)*
 					f.write_char('}')?;
 				}
 				Ok(())
@@ -218,6 +183,7 @@ macro_rules! group {
 		}
 	};
 }
+
 fn write_feat(
 	f: &mut core::fmt::Formatter<'_>, feat: &str, enabled: bool, is_first: &mut bool,
 ) -> core::fmt::Result {
@@ -233,19 +199,19 @@ fn write_feat(
 
 group!(struct Obj, "obj", OBJ, OBJ_GRP, []);
 
-group!(struct Bin, "bin", BIN, BIN_GRP, [(segments, "seg", BIN_SEG, SEG)]);
+group!(struct Bin, "bin", BIN, BIN_GRP, [(segments, BIN_SEG, SEG)]);
 
-group!(struct Decl, "decl", DECL, DECL_GRP, [(generics, "gen", DECL_GEN, GEN)]);
+group!(struct Decl, "decl", DECL, DECL_GRP, [(generics, DECL_GEN, GEN)]);
 
 group!(struct Rich, "rich", RICH, RICH_GRP, [
-	(uuid, "uuid", RICH_UUID, UUID),
-	(inst, "inst", RICH_INST, INST),
-	(dur, "dur", RICH_DUR, DUR),
-	(bint, "bint", RICH_BINT, BINT),
-	(dec, "dec", RICH_DEC, DEC),
-	(color, "color", RICH_COLOR, COLOR),
-	(bitfield, "bitfield", RICH_BITFIELD, BITFIELD),
-	(unitfield, "unitfield", RICH_UNITFIELD, UNITFIELD)
+	(uuid, RICH_UUID, UUID),
+	(inst, RICH_INST, INST),
+	(dur, RICH_DUR, DUR),
+	(bint, RICH_BINT, BINT),
+	(dec, RICH_DEC, DEC),
+	(color, RICH_COLOR, COLOR),
+	(bitfield, RICH_BITFIELD, BITFIELD),
+	(unitfield, RICH_UNITFIELD, UNITFIELD)
 ]);
 
 #[cfg(feature = "parse")]
