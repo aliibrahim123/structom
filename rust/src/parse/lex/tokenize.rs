@@ -76,7 +76,9 @@ fn skip_underscores(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) {
 	}
 }
 
-pub(crate) fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) -> (u32, bool) {
+pub(crate) fn parse_digits(
+	cur: &mut StrCursor, dg: impl Matcher<str> + Copy,
+) -> (u32, bool) {
 	let mut dg_count = if cur.eat(dg).is_ok() { 1 } else { 0 };
 	let mut has_dash = cur.try_char('_');
 	skip_underscores(cur, dg);
@@ -91,7 +93,9 @@ pub(crate) fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) ->
 	(dg_count, has_dash)
 }
 
-pub(crate) fn parse_int_base(cur: &mut StrCursor, sign: Option<Sign>) -> Option<TokenKind> {
+pub(crate) fn parse_int_base(
+	cur: &mut StrCursor, sign: Option<Sign>,
+) -> Option<TokenKind> {
 	let sign = match sign {
 		Some(sign) => sign,
 		None if cur.try_char('-') => Sign::Neg,
