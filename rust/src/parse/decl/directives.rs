@@ -6,10 +6,8 @@ use crate::{
 	decl::rich::Metadata,
 	parse::{
 		Span,
+		lex::{str_cursor::Ident, token_cursor::*, tokens::Block},
 		meta::{Directive, MetaContext, meta_loop, skip_metadata, try_directive},
-		str_cursor::Ident,
-		token_cursor::*,
-		tokens::Block,
 	},
 };
 use alloc_crate::format;

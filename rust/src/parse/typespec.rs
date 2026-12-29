@@ -16,10 +16,8 @@ use crate::{
 	parse::{
 		Span,
 		head::{Scope, UnresolvedKind},
+		lex::{str_cursor::Ident, token_cursor::*, tokens::Block},
 		meta::skip_metadata,
-		str_cursor::Ident,
-		token_cursor::*,
-		tokens::Block,
 	},
 };
 

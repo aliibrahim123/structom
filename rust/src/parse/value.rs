@@ -5,8 +5,10 @@ use core::{ops::ControlFlow::Continue, str::FromStr};
 use crate::decl::rich::UnitField;
 #[cfg(feature = "rich-bitfield")]
 use crate::decl::rich::{BitField, BitFieldTarget, BitFieldType};
-use crate::parse::tokenize::parse_int_base;
+use crate::parse::ValueAnnot;
+use crate::parse::lex::tokenize::parse_int_base;
 use crate::parse::typespec::{skip_typeid, try_parse_typespec};
+use crate::value::Annotated;
 use crate::{
 	decl::{
 		DeclProv,
@@ -24,11 +26,13 @@ use crate::{
 	parse::{
 		Span,
 		head::Scope,
+		lex::{
+			str_cursor::StrCursor,
+			token_cursor::*,
+			tokenize::parse_float_base,
+			tokens::{Block, FloatKind, IntBase, Token, TokenKind},
+		},
 		meta::{directiveless_meta, skip_metadata},
-		str_cursor::Cursor as StrCursor,
-		token_cursor::*,
-		tokenize::parse_float_base,
-		tokens::{Block, FloatKind, IntBase, Token, TokenKind},
 	},
 	utils::StrExt,
 	value::{Bint, Color, Dec, Dur, Float, Inst, Int, Struct, Uint, Uuid, Value},
@@ -910,7 +914,7 @@ fn parse_unitfield_number(
 
 	match acc {
 		Value::Uint(_) | Value::Int(_) => {
-			use crate::parse::literal;
+			use crate::parse::lex::literal;
 
 			let max = match unitfield.unit_type {
 				ItemId::U8 => u8::MAX as u64,
@@ -1180,7 +1184,9 @@ fn parse_entry_typespec<'a>(
 }
 
 fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
+	let annot = cur.options.value_annot;
 	let metadata = directiveless_meta(cur, ctx.scope);
+	let start = cur.span_here();
 	if cur.test(UnitComment) {
 		if matches!(ctx.place, Place::CompoundItem | Place::MapKey) {
 			cur.skip_until(|cur| {
@@ -1208,6 +1214,17 @@ fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Err
 
 	match parse_base(cur, &typeid, ctx) {
 		Ok(_) if ignore => Err(Error::MismatchType),
+		Ok(value) if annot != ValueAnnot::NONE => {
+			let typeid = if annot.typeid() { typeid.into_owned() } else { TypeId::ANY };
+			let mut value = Annotated::new(typeid, value);
+			if annot.metadata() {
+				*value.metadata_mut() = metadata
+			}
+			if annot.span() {
+				value.set_span(start.join(cur.prev().span));
+			}
+			Ok(Value::Annotated(value))
+		}
 		Ok(value) => Ok(value),
 		Err(err) => Err(err),
 	}

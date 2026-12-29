@@ -6,10 +6,12 @@ use gramex::{cursor::Cursor as _, str::hex};
 use crate::{
 	parse::{
 		Span,
-		str_cursor::Cursor as StrCursor,
-		token_cursor::Cursor,
-		tokenize::parse_digits,
-		tokens::{IntBase, Sign, Source, Token, TokenKind},
+		lex::{
+			str_cursor::StrCursor,
+			token_cursor::Cursor,
+			tokenize::parse_digits,
+			tokens::{IntBase, Sign, Source, Token, TokenKind},
+		},
 	},
 	utils::StrExt,
 };

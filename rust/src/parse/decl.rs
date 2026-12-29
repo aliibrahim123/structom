@@ -28,10 +28,8 @@ use crate::{
 			post_process::{PostProcess, commit_defaults, resolve_defaults},
 		},
 		head::Scope,
+		lex::{str_cursor::Ident, token_cursor::*, tokens::Block},
 		meta::{self},
-		str_cursor::Ident,
-		token_cursor::*,
-		tokens::Block,
 	},
 	value::Value,
 };

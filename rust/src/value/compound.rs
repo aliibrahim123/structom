@@ -135,23 +135,28 @@ impl DerefMut for Annotated {
 	}
 }
 impl Annotated {
-	fn create(value: Value, typeid: TypeId) -> Self {
+	pub fn new(typeid: TypeId, value: impl Into<Value>) -> Self {
 		Self(Box::new(AnnotatedInner {
 			typeid,
 			metadata: Metadata::new(),
 			#[cfg(feature = "parse")]
 			span: Span::EMPTY,
-			value,
+			value: value.into(),
 		}))
 	}
 	pub fn wrap(value: impl Into<Value>) -> Self {
 		let value = value.into();
 		let typeid = value.typeid().unwrap_or(TypeId::ANY);
-		Self::create(value, typeid)
+		Self::new(typeid, value)
 	}
-	pub fn typed(typeid: TypeId, value: Value) -> Self {
-		let typeid = value.typeid().unwrap_or(typeid);
-		Self::create(value, typeid)
+	pub fn with_metadata(mut self, metadata: Metadata) -> Self {
+		self.0.metadata = metadata;
+		self
+	}
+	#[cfg(feature = "parse")]
+	pub fn with_span(mut self, span: Span) -> Self {
+		self.0.span = span;
+		self
 	}
 	pub fn typeid(&self) -> &TypeId {
 		&self.0.typeid

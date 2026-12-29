@@ -221,10 +221,23 @@ impl Token {
 		}
 	}
 }
-#[derive(Debug, PartialEq, Clone, Copy)]
-pub struct Tokens<'a>(pub(crate) &'a [Token]);
-derive_slice_matchable!(Tokens(&[Token]), matchers: false, expected: Debug);
-
+#[derive(Debug, PartialEq, Clone)]
+pub struct Tokens(pub Vec<Token>);
+impl gramex::MatchAble for Tokens {
+	type Slice<'src> = &'src Tokens;
+	type Token<'src> = &'src Token;
+	fn len(&self) -> usize {
+		self.0.len()
+	}
+	fn get_token<'src>(&'src self, off: usize) -> Option<&'src Token> {
+		self.0.get(off)
+	}
+	fn slice<'src>(
+		&'src self, _: ::core::ops::Range<usize>,
+	) -> Option<Self::Slice<'src>> {
+		unreachable!()
+	}
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
 	Brace,

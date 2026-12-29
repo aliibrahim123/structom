@@ -4,7 +4,7 @@ use alloc_crate::{fmt::Write, string::String, vec::Vec};
 use gramex::{Matcher, result::Expected};
 
 use crate::{
-	parse::{ParseError, Span, tokens::Source},
+	parse::{ParseError, Span, lex::tokens::Source},
 	utils::StrExt,
 };
 
@@ -45,14 +45,14 @@ impl ErrorSpan {
 	}
 }
 #[derive(Debug)]
-pub struct Cursor<'src, 'err> {
+pub struct StrCursor<'src, 'err> {
 	pub slice: &'src str,
 	pub off: usize,
 	pub src: &'src Source<'src>,
 	pub errors: &'err mut Vec<ParseError>,
 	error_span: ErrorSpan,
 }
-impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
+impl<'src> gramex::cursor::Cursor<'src> for StrCursor<'src, '_> {
 	type MatchAble = str;
 	type Error = ();
 
@@ -79,24 +79,24 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 		self.errors.push(err);
 	}
 }
-impl<'src> Cursor<'src, '_> {
+impl<'src> StrCursor<'src, '_> {
 	pub fn new<'err>(
 		src: &'src Source<'src>, range: Option<Span>, errors: &'err mut Vec<ParseError>,
-	) -> Cursor<'src, 'err> {
+	) -> StrCursor<'src, 'err> {
 		let (slice, off, end_span) = match range {
 			Some(range) => {
 				(&src.str[..range.end()], range.start(), Span::point(range.end()))
 			}
 			None => (src.str, 0, Span::EMPTY),
 		};
-		Cursor { slice, src, off, errors, error_span: ErrorSpan::Normal { end_span } }
+		StrCursor { slice, src, off, errors, error_span: ErrorSpan::Normal { end_span } }
 	}
 	pub fn new_resolved<'err>(
 		src: &'src Source<'src>, resolved: &'src str, span: Span,
 		errors: &'err mut Vec<ParseError>,
-	) -> Cursor<'src, 'err> {
+	) -> StrCursor<'src, 'err> {
 		let error_span = ErrorSpan::Whole(span);
-		Cursor { slice: resolved, off: 0, src, errors, error_span }
+		StrCursor { slice: resolved, off: 0, src, errors, error_span }
 	}
 	pub fn try_char(&mut self, char: char) -> bool {
 		self.try_eat(char).is_some()

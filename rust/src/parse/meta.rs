@@ -4,7 +4,9 @@ use thin_vec::ThinVec;
 
 use crate::{
 	decl::{items::TypeId, provider::Void, rich::Metadata},
-	parse::{Span, head::Scope, token_cursor::*, tokens::Block, value::parse_value},
+	parse::{
+		Span, head::Scope, lex::token_cursor::*, lex::tokens::Block, value::parse_value,
+	},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

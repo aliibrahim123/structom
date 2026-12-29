@@ -9,7 +9,7 @@ use alloc_crate::{
 };
 use gramex::result::{MatchError, MatchErrorKind};
 
-use crate::parse::tokens::{Source, Span};
+use crate::parse::lex::tokens::{Source, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ParseError {

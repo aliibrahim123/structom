@@ -7,18 +7,18 @@ use gramex::{
 };
 
 use crate::{
-	parse::{
-		error::ParseError,
+	parse::lex::{
 		str_cursor::{self, *},
 		tokens::{
-			Block, FloatKind, IntBase, Sign, Source, Span, StrKind, Token,
+			Block, FloatKind, IntBase, Sign, Span, StrKind, Token,
 			TokenKind::{self, *},
+			Tokens,
 		},
 	},
 	utils::StrExt,
 };
 
-fn parse_comment(cur: &mut Cursor, tokens: &mut Vec<Token>, start: usize) {
+fn parse_comment(cur: &mut StrCursor, tokens: &mut Vec<Token>, start: usize) {
 	if cur.try_char('-') {
 		tokens.push(Token { kind: UnitComment, span: Span::new(start, cur.off()) });
 	} else if cur.try_char('/') {
@@ -45,7 +45,7 @@ fn parse_comment(cur: &mut Cursor, tokens: &mut Vec<Token>, start: usize) {
 
 fn close_delim(
 	block: Block, pos: usize, block_stack: &mut Vec<(Block, usize)>,
-	tokens: &mut Vec<Token>, filter_dummy: &mut bool, cur: &mut Cursor,
+	tokens: &mut Vec<Token>, filter_dummy: &mut bool, cur: &mut StrCursor,
 ) {
 	let span = Span::point(pos);
 	let Some(unclosed) = (0..=2).find(|n| {
@@ -69,14 +69,14 @@ fn close_delim(
 	tokens.push(Token { kind: block.end(), span });
 }
 
-fn skip_underscores(cur: &mut Cursor, dg: impl Matcher<str> + Copy) {
+fn skip_underscores(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) {
 	while cur.test('_') {
 		cur.expected(dg.expected());
 		cur.skip();
 	}
 }
 
-pub fn parse_digits(cur: &mut Cursor, dg: impl Matcher<str> + Copy) -> (u32, bool) {
+pub fn parse_digits(cur: &mut StrCursor, dg: impl Matcher<str> + Copy) -> (u32, bool) {
 	let mut dg_count = if cur.eat(dg).is_ok() { 1 } else { 0 };
 	let mut has_dash = cur.try_char('_');
 	skip_underscores(cur, dg);
@@ -91,7 +91,7 @@ pub fn parse_digits(cur: &mut Cursor, dg: impl Matcher<str> + Copy) -> (u32, boo
 	(dg_count, has_dash)
 }
 
-pub fn parse_int_base(cur: &mut Cursor, sign: Option<Sign>) -> Option<TokenKind> {
+pub fn parse_int_base(cur: &mut StrCursor, sign: Option<Sign>) -> Option<TokenKind> {
 	let sign = match sign {
 		Some(sign) => sign,
 		None if cur.try_char('-') => Sign::Neg,
@@ -116,7 +116,7 @@ pub fn parse_int_base(cur: &mut Cursor, sign: Option<Sign>) -> Option<TokenKind>
 
 	Some(Int { base, sign, has_dash })
 }
-fn parse_int(cur: &mut Cursor, tokens: &mut Vec<Token>, sign: Sign, start: usize) {
+fn parse_int(cur: &mut StrCursor, tokens: &mut Vec<Token>, sign: Sign, start: usize) {
 	if cur.try_eat("0x\"").is_some() {
 		return parse_str(cur, StrLikeKind::Bytes, tokens, start);
 	}
@@ -130,7 +130,9 @@ fn parse_int(cur: &mut Cursor, tokens: &mut Vec<Token>, sign: Sign, start: usize
 
 	tokens.push(Token { kind, span: Span::new(start, cur.off()) });
 }
-pub fn parse_float_base(cur: &mut Cursor, prev_stat: Option<bool>) -> Option<TokenKind> {
+pub fn parse_float_base(
+	cur: &mut StrCursor, prev_stat: Option<bool>,
+) -> Option<TokenKind> {
 	let (dg_count, mut has_dash) = match prev_stat {
 		Some(has_dash) => (0, has_dash),
 		None => {
@@ -157,13 +159,15 @@ pub fn parse_float_base(cur: &mut Cursor, prev_stat: Option<bool>) -> Option<Tok
 	Some(Float { kind: FloatKind::Normal, has_dash })
 }
 
-fn parse_float(cur: &mut Cursor, tokens: &mut Vec<Token>, has_dash: bool, start: usize) {
+fn parse_float(
+	cur: &mut StrCursor, tokens: &mut Vec<Token>, has_dash: bool, start: usize,
+) {
 	if let Some(kind) = parse_float_base(cur, Some(has_dash)) {
 		tokens.push(Token { kind, span: Span::new(start, cur.off()) });
 	}
 }
 
-fn handle_sign(cur: &mut Cursor, char: char, tokens: &mut Vec<Token>, start: usize) {
+fn handle_sign(cur: &mut StrCursor, char: char, tokens: &mut Vec<Token>, start: usize) {
 	if cur.test(dec) && !cur.test("0x\"") {
 		let sign = if char == '+' { Sign::Pos } else { Sign::Neg };
 		parse_int(cur, tokens, sign, start);
@@ -190,7 +194,9 @@ enum StrLikeKind {
 	Bytes,
 }
 
-fn parse_str(cur: &mut Cursor, kind: StrLikeKind, tokens: &mut Vec<Token>, start: usize) {
+fn parse_str(
+	cur: &mut StrCursor, kind: StrLikeKind, tokens: &mut Vec<Token>, start: usize,
+) {
 	let quotes = match kind {
 		StrLikeKind::Multiline => "\"\"\"",
 		_ => "\"",
@@ -216,7 +222,7 @@ fn parse_str(cur: &mut Cursor, kind: StrLikeKind, tokens: &mut Vec<Token>, start
 	tokens.push(Token { kind, span: Span::new(start, cur.off()) });
 }
 
-fn parse_ident(cur: &mut Cursor, tokens: &mut Vec<Token>) {
+fn parse_ident(cur: &mut StrCursor, tokens: &mut Vec<Token>) {
 	cur.off -= 1;
 	let str_cursor::Ident { val: ident, span } = cur.try_ident().unwrap();
 	match ident {
@@ -235,17 +241,13 @@ fn parse_ident(cur: &mut Cursor, tokens: &mut Vec<Token>) {
 	}
 }
 
-pub fn tokenize(
-	src: &mut Source, errors: &mut Vec<ParseError>,
-) -> Result<Vec<Token>, ()> {
-	if cfg!(not(feature = "large-span")) && src.str.len() >= u32::MAX as usize {
-		let msg = "file too large, turn on `large-span` feature".into();
-		errors.push(ParseError::new(msg, Span::EMPTY, src));
+pub fn tokenize(cur: &mut StrCursor) -> Result<Tokens, ()> {
+	if cfg!(not(feature = "large-span")) && cur.slice.len() >= u32::MAX as usize {
+		cur.error("file too large, turn on `large-span` feature".into(), Span::EMPTY);
 		return Err(());
 	}
 
 	let mut tokens = Vec::new();
-	let cur = &mut Cursor::new(src, None, errors);
 	let mut filter_dummy = false;
 	let block_stack = &mut Vec::new();
 
@@ -329,5 +331,5 @@ pub fn tokenize(
 			*token != Token::DUMMY
 		});
 	}
-	Ok(tokens)
+	Ok(Tokens(tokens))
 }

@@ -5,27 +5,15 @@ use thin_vec::ThinVec;
 
 pub trait StrExt {
 	fn char_at(&self, ind: usize) -> Option<char>;
-	fn remove_all(&self, remove: &str, hint: bool) -> Cow<str>;
+	fn remove_all(&self, remove: &str, hint: bool) -> Cow<'_, str>;
 }
 
 impl StrExt for str {
 	fn char_at(&self, ind: usize) -> Option<char> {
 		self.get(ind..)?.chars().next()
 	}
-	fn remove_all(&self, remove: &str, hint: bool) -> Cow<str> {
+	fn remove_all(&self, remove: &str, hint: bool) -> Cow<'_, str> {
 		if hint { Cow::Owned(self.replace(remove, "")) } else { Cow::Borrowed(self) }
-	}
-}
-
-pub trait BoolExt {
-	fn and_then<T>(self, fun: impl FnOnce() -> Option<T>) -> Option<T>;
-}
-impl BoolExt for bool {
-	fn and_then<T>(self, fun: impl FnOnce() -> Option<T>) -> Option<T> {
-		match self {
-			true => fun(),
-			false => None,
-		}
 	}
 }
 

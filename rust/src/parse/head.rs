@@ -13,11 +13,13 @@ use crate::{
 	},
 	parse::{
 		Span,
-		literal::Str,
+		lex::{
+			literal::Str,
+			str_cursor::{Ident, StrCursor},
+			token_cursor::*,
+			tokens::Block,
+		},
 		meta::{Directive, MetaContext, meta_loop},
-		str_cursor::{Cursor as StrCursor, Ident},
-		token_cursor::*,
-		tokens::Block,
 		value::parse_value,
 	},
 	profile::{Bin, Decl, Profile, Rich},

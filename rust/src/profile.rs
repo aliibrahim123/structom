@@ -255,7 +255,9 @@ mod parse {
 	use alloc_crate::vec::Vec;
 
 	use crate::parse::{
-		ParseError, head::parse_profile, str_cursor::Cursor, tokens::Source,
+		ParseError,
+		head::parse_profile,
+		lex::{str_cursor::StrCursor, tokens::Source},
 	};
 
 	use super::*;
@@ -264,7 +266,7 @@ mod parse {
 		fn from_str(s: &str) -> Result<Self, Self::Err> {
 			let mut errors = Vec::new();
 			let source = Source::new(s, "input");
-			let mut cur = Cursor::new(&source, None, &mut errors);
+			let mut cur = StrCursor::new(&source, None, &mut errors);
 			let profile = parse_profile(&mut cur, None, false).0;
 			match errors.is_empty() {
 				true => Ok(profile),

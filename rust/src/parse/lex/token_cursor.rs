@@ -9,9 +9,11 @@ use gramex::{
 use crate::{
 	parse::{
 		ParseError, ParseOptions, Span,
-		literal::{Str, parse_int, resolve_str_multiline, resolve_str_normal},
-		str_cursor::{Cursor as StrCursor, Ident},
-		tokens::{Block, Source, StrKind, Token, TokenKind, TokenTag, Tokens},
+		lex::{
+			literal::{Str, parse_int, resolve_str_multiline, resolve_str_normal},
+			str_cursor::{Ident, StrCursor},
+			tokens::{Block, Source, StrKind, Token, TokenKind, TokenTag, Tokens},
+		},
 	},
 	utils::VecLike,
 };
@@ -19,22 +21,22 @@ pub use TokenTag::*;
 pub use gramex::cursor::Cursor as _;
 
 pub struct Cursor<'src, 'other> {
-	pub tokens: &'src Tokens<'src>,
+	pub tokens: &'src Tokens,
 	pub off: usize,
 	pub src: &'src Source<'src>,
-	pub options: &'other ParseOptions,
+	pub options: ParseOptions,
 	pub errors: &'other mut Vec<ParseError>,
 }
 impl<'src, 'other> Cursor<'src, 'other> {
 	pub fn new(
-		tokens: &'src Tokens<'src>, src: &'src Source<'src>,
-		options: &'other ParseOptions, errors: &'other mut Vec<ParseError>,
+		tokens: &'src Tokens, src: &'src Source<'src>, options: ParseOptions,
+		errors: &'other mut Vec<ParseError>,
 	) -> Self {
 		Self { tokens, src, off: 0, options, errors }
 	}
 }
 impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
-	type MatchAble = Tokens<'src>;
+	type MatchAble = Tokens;
 	type Error = ();
 	fn input(&self) -> &'src Self::MatchAble {
 		self.tokens
@@ -78,10 +80,10 @@ impl<'src> Cursor<'src, '_> {
 	pub fn span_here(&self) -> Span {
 		self.peek().map_or(Span::EMPTY, |t| t.span)
 	}
-	pub fn try_symbol(&mut self, matcher: impl Matcher<Tokens<'src>>) -> bool {
+	pub fn try_symbol(&mut self, matcher: impl Matcher<Tokens>) -> bool {
 		self.try_eat(matcher).is_some()
 	}
-	pub fn test_next(&self, matcher: impl Matcher<Tokens<'src>>, next: usize) -> bool {
+	pub fn test_next(&self, matcher: impl Matcher<Tokens>, next: usize) -> bool {
 		matcher.test(self.input(), &mut (self.off + next))
 	}
 	pub fn ident(&mut self) -> Option<Ident<'src>> {
@@ -238,13 +240,10 @@ impl<'src> Cursor<'src, '_> {
 	}
 }
 
-impl<'slice> Matcher<Tokens<'slice>> for TokenTag {
-	type Capture<'src>
-		= Token
-	where
-		Tokens<'slice>: 'src;
+impl<'slice> Matcher<Tokens> for TokenTag {
+	type Capture<'src> = Token;
 	fn do_match<'src, M: Mode>(
-		&self, matched: &'src Tokens<'slice>, off: &mut usize,
+		&self, matched: &'src Tokens, off: &mut usize,
 	) -> MatchResult<Self::Capture<'src>, M> {
 		if let Some(&token) = matched.0.get(*off).filter(|v| v.kind.tag() == *self) {
 			*off += 1;

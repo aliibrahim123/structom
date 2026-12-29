@@ -1,12 +1,8 @@
 mod decl;
 mod error;
 pub(crate) mod head;
-mod literal;
+pub(crate) mod lex;
 mod meta;
-pub(crate) mod str_cursor;
-mod token_cursor;
-mod tokenize;
-pub(crate) mod tokens;
 mod typespec;
 mod value;
 
@@ -27,16 +23,17 @@ use crate::{
 	parse::{
 		decl::parse_decl,
 		head::{Scope, resolve_head, resolve_head_async},
-		token_cursor::Cursor,
-		tokenize::tokenize,
-		tokens::{Source, Tokens},
+		lex::{
+			str_cursor::StrCursor, token_cursor::Cursor, tokenize::tokenize,
+			tokens::Source,
+		},
 	},
 	profile::Profile,
 	value::Value,
 };
 pub use {
 	error::{ParseError, ParseResult},
-	tokens::Span,
+	lex::tokens::Span,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -165,13 +162,13 @@ fn parse_logic<T>(
 	src: &str, path: &str, options: ParseOptions, prov: &dyn DeclProv, mut value: T,
 	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src>),
 ) -> ParseResult<T> {
-	let mut src = Source::new(src, path);
+	let src = Source::new(src, path);
 	let mut errors = Vec::new();
-	let Ok(tokens) = tokenize(&mut src, &mut errors) else {
+	let mut cur = StrCursor::new(&src, None, &mut errors);
+	let Ok(tokens) = tokenize(&mut cur) else {
 		return ParseResult::new(value, errors);
 	};
-	let tokens = Tokens(&tokens);
-	let mut cur = Cursor::new(&tokens, &src, &options, &mut errors);
+	let mut cur = Cursor::new(&tokens, &src, options, &mut errors);
 	let mut scope = Scope::default();
 	let Ok(metadata) = resolve_head(&mut cur, &mut scope, prov) else {
 		return ParseResult::new(value, errors);
@@ -193,13 +190,13 @@ async fn parse_logic_async<T>(
 	),
 	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src>),
 ) -> ParseResult<T> {
-	let mut src = Source::new(src, path);
+	let src = Source::new(src, path);
 	let mut errors = Vec::new();
-	let Ok(tokens) = tokenize(&mut src, &mut errors) else {
+	let mut cur = StrCursor::new(&src, None, &mut errors);
+	let Ok(tokens) = tokenize(&mut cur) else {
 		return ParseResult::new(value, errors);
 	};
-	let tokens = Tokens(&tokens);
-	let mut cur = Cursor::new(&tokens, &src, &options, &mut errors);
+	let mut cur = Cursor::new(&tokens, &src, options, &mut errors);
 	let mut scope = Scope::default();
 	let Ok(metadata) = resolve_head_async(&mut cur, &mut scope, prov).await else {
 		return ParseResult::new(value, errors);
