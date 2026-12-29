@@ -27,6 +27,12 @@ pub use crate::value::{
 	rich::{Bint, Color, Dec, Dur, Inst, Uuid},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConvError {
+	OtherVariant,
+	OutOfRange,
+}
+
 #[derive(Debug, Clone, PartialEq, Hash, Eq, Default)]
 pub enum Value {
 	#[default]

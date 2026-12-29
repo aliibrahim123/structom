@@ -134,7 +134,7 @@ pub fn parse_float_base(cur: &mut Cursor, prev_stat: Option<bool>) -> Option<Tok
 	let (dg_count, mut has_dash) = match prev_stat {
 		Some(has_dash) => (0, has_dash),
 		None => {
-			cur.try_char('-') || cur.try_char('+');
+			_ = cur.try_char('-') || cur.try_char('+');
 			if cur.test(dec) { parse_digits(cur, dec) } else { (0, false) }
 		}
 	};

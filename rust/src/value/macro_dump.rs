@@ -2,8 +2,8 @@ use alloc_crate::{borrow::Cow, boxed::Box, string::String, vec::Vec};
 use compact_str::CompactString;
 
 use crate::value::{
-	Annotated, Bint, Color, Dec, Dur, Float, Inst, Int, Map, Struct, Uint, Uuid, Value,
-	Variant,
+	Annotated, Bint, Color, ConvError, Dec, Dur, Float, Inst, Int, Map, Struct, Uint,
+	Uuid, Value, Variant,
 };
 
 macro_rules! from_impl {
@@ -38,19 +38,19 @@ macro_rules! try_from_impl {
 	};
 	($(@[$($arg:tt)*])? $from:ident as $var:ident => $to:ty, |$value:ident| $($expr:tt)*) => {
 		impl$(<$($arg)*>)? TryFrom<$from> for $to {
-			type Error = ();
-			fn try_from($value: $from) -> Result<$to, ()> {
+			type Error = ConvError;
+			fn try_from($value: $from) -> Result<$to, ConvError> {
 				match $value {
 					$from::$var($value) => Ok($($expr)*),
-					_ => Err(()),
+					_ => Err(ConvError::OtherVariant),
 				}
 			}
 		}
 	};
 	($(@[$($arg:tt)*])? $from:ty => $to:ty, |$value:ident| $($expr:tt)*) => {
 		impl$(<$($arg)*>)? TryFrom<$from> for $to {
-			type Error = ();
-			fn try_from($value: $from) -> Result<$to, ()> {
+			type Error = ConvError;
+			fn try_from($value: $from) -> Result<$to, ConvError> {
 				$($expr)*
 			}
 		}
@@ -165,13 +165,13 @@ from_impl!(half::f16 => Value as Float, |value| Float::f16(value));
 from_impl!(f32 => Value as Float, |value| Float::f32(value));
 from_impl!(f64 => Value as Float, |value| Float::f64(value));
 
-try_from_impl!(Value as Uint => u8, |value| value.as_u8().ok_or(())?);
-try_from_impl!(Value as Uint => u16, |value| value.as_u16().ok_or(())?);
-try_from_impl!(Value as Uint => u32, |value| value.as_u32().ok_or(())?);
+try_from_impl!(Value as Uint => u8, |value| value.as_u8().ok_or(ConvError::OutOfRange)?);
+try_from_impl!(Value as Uint => u16, |value| value.as_u16().ok_or(ConvError::OutOfRange)?);
+try_from_impl!(Value as Uint => u32, |value| value.as_u32().ok_or(ConvError::OutOfRange)?);
 try_from_impl!(Value as Uint => u64, |value| value.as_u64());
-try_from_impl!(Value as Int => i8, |value| value.as_i8().ok_or(())?);
-try_from_impl!(Value as Int => i16, |value| value.as_i16().ok_or(())?);
-try_from_impl!(Value as Int => i32, |value| value.as_i32().ok_or(())?);
+try_from_impl!(Value as Int => i8, |value| value.as_i8().ok_or(ConvError::OutOfRange)?);
+try_from_impl!(Value as Int => i16, |value| value.as_i16().ok_or(ConvError::OutOfRange)?);
+try_from_impl!(Value as Int => i32, |value| value.as_i32().ok_or(ConvError::OutOfRange)?);
 try_from_impl!(Value as Int => i64, |value| value.as_i64());
 #[cfg(feature = "f16")]
 try_from_impl!(Value as Float => half::f16, |value| value.as_f16());

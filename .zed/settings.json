@@ -21,7 +21,7 @@
 						"rich-bint",
 						"rich-dec",
 						"fs-provider",
-						"integ-chrono",
+						"integ-time",
 						"integ-jiff",
 						"integ-num-bigint",
 						"integ-bigdecimal",

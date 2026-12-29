@@ -1,6 +1,9 @@
 use alloc_crate::{vec, vec::Vec};
 
-use crate::value::macro_dump::{from_impl, try_from_impl};
+use crate::value::{
+	ConvError,
+	macro_dump::{from_impl, try_from_impl},
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Inst {
@@ -27,14 +30,25 @@ from_impl!(alloc_crate::time::SystemTime => Inst, |value| {
 	};
 	Inst { secs, nanos }
 });
-#[cfg(feature = "integ-chrono")]
-from_impl!(@[TZ: chrono::TimeZone] chrono::DateTime<TZ> => Inst, |value| {
-	let value = value.to_utc();
-	Inst { secs: value.timestamp(), nanos: value.timestamp_subsec_nanos() }
+#[cfg(feature = "integ-time")]
+from_impl!(time::OffsetDateTime => Inst, |value| {
+	Inst { secs: value.unix_timestamp(), nanos: value.nanosecond() }
 });
-#[cfg(feature = "integ-chrono")]
-from_impl!(Inst => chrono::DateTime<chrono::Utc>, |value| {
-	chrono::DateTime::from_timestamp(value.secs, value.nanos).unwrap()
+#[cfg(feature = "integ-time")]
+from_impl!(time::UtcDateTime => Inst, |value| {
+	Inst { secs: value.unix_timestamp(), nanos: value.nanosecond() }
+});
+#[cfg(feature = "integ-time")]
+try_from_impl!(Inst => time::OffsetDateTime, |value| {
+	time::OffsetDateTime::from_unix_timestamp(value.secs)
+		.and_then(|dt| dt.replace_nanosecond(value.nanos))
+		.map_err(|_| ConvError::OutOfRange)
+});
+#[cfg(feature = "integ-time")]
+try_from_impl!(Inst => time::UtcDateTime, |value| {
+	time::UtcDateTime::from_unix_timestamp(value.secs)
+		.and_then(|dt| dt.replace_nanosecond(value.nanos))
+		.map_err(|_| ConvError::OutOfRange)
 });
 #[cfg(feature = "integ-jiff")]
 from_impl!(jiff::Timestamp => Inst, |value| {
@@ -48,51 +62,50 @@ from_impl!(jiff::Timestamp => Inst, |value| {
 #[cfg(feature = "integ-jiff")]
 from_impl!(jiff::ZonedDateTime => Inst, |value| value.timestamp().into());
 #[cfg(feature = "integ-jiff")]
-from_impl!(Inst => jiff::Timestamp, |value| {
-	jiff::Timestamp::new(value.secs, value.nanos as i32).unwrap()
+try_from_impl!(Inst => jiff::Timestamp, |value| {
+	let nanos = i32::try_from(value.nanos).map_err(|_| ConvError::OutOfRange)?;
+	jiff::Timestamp::new(value.secs, nanos).map_err(|_| ConvError::OutOfRange)
 });
 #[cfg(feature = "integ-jiff")]
-from_impl!(Inst => jiff::ZonedDateTime, |value| {
-	jiff::Timestamp::from(value).to_zoned_datetime(jiff::tz::TimeZone::UTC)
+try_from_impl!(Inst => jiff::ZonedDateTime, |value| {
+	let ts = jiff::Timestamp::try_from(value)?;
+	Ok(ts.to_zoned_datetime(jiff::tz::TimeZone::UTC))
 });
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Dur(pub i64);
-/*
+impl Dur {
+	pub fn secs(self) -> i64 {
+		self.0.div_euclid(1_000_000)
+	}
+	pub fn nanos(self) -> u32 {
+		self.0.rem_euclid(1_000_000) as u32 * 1000
+	}
+}
+
 try_from_impl!(core::time::Duration => Dur, |value| {
-	let secs = i64::try_from(value.as_secs()).map_err(|_| ())?;
-	Ok(Dur { secs, nanos: value.subsec_nanos() })
+	Ok(Dur(value.as_micros().try_into().map_err(|_| ConvError::OutOfRange)?))
 });
 try_from_impl!(Dur => core::time::Duration, |value| {
-	let secs = u64::try_from(value.secs).map_err(|_| ())?;
-	Ok(core::time::Duration::new(secs, value.nanos))
+	let secs = u64::try_from(value.secs()).map_err(|_| ConvError::OutOfRange)?;
+	Ok(core::time::Duration::new(secs, value.nanos()))
 });
-#[cfg(feature = "integ-chrono")]
-from_impl!(chrono::TimeDelta => Dur, |value| {
-	let (secs, nanos) = (value.num_seconds(), value.subsec_nanos());
-	if nanos < 0 {
-		Dur { secs: secs - 1, nanos: (nanos + 1_000_000_000) as u32 }
-	} else {
-		Dur { secs, nanos: nanos as u32 }
-	}
+#[cfg(feature = "integ-time")]
+try_from_impl!(time::Duration => Dur, |value| {
+	Ok(Dur(value.whole_microseconds().try_into().map_err(|_| ConvError::OutOfRange)?))
 });
-#[cfg(feature = "integ-chrono")]
-try_from_impl!(Dur => chrono::TimeDelta, |value| {
-	chrono::TimeDelta::new(value.secs, value.nanos).ok_or(())
+#[cfg(feature = "integ-time")]
+try_from_impl!(Dur => time::Duration, |value| {
+	Ok(time::Duration::new(value.secs(), value.nanos() as i32))
 });
 #[cfg(feature = "integ-jiff")]
-from_impl!(jiff::SignedDuration => Dur, |value| {
-	let (secs, nanos) = (value.as_secs(), value.subsec_nanos());
-	if nanos < 0 {
-		Dur { secs: secs - 1, nanos: (nanos + 1_000_000_000) as u32 }
-	} else {
-		Dur { secs, nanos: nanos as u32 }
-	}
+try_from_impl!(jiff::SignedDuration => Dur, |value| {
+	Ok(Dur(value.as_micros().try_into().map_err(|_| ConvError::OutOfRange)?))
 });
 #[cfg(feature = "integ-jiff")]
 from_impl!(Dur => jiff::SignedDuration, |value| {
-	jiff::SignedDuration::new(value.secs, value.nanos as i32)
-});*/
+	jiff::SignedDuration::new(value.secs(), value.nanos() as i32)
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bint(pub Vec<u8>);
@@ -123,7 +136,7 @@ impl Default for Dec {
 #[cfg(feature = "integ-bigdecimal")]
 try_from_impl!(bigdecimal::BigDecimal => Dec, |value| {
 	let (int, scale) = value.into_bigint_and_exponent();
-	let exp = scale.checked_neg().and_then(|e| i32::try_from(e).ok()).ok_or(())?;
+	let exp = scale.checked_neg().and_then(|e| i32::try_from(e).ok()).ok_or(ConvError::OutOfRange)?;
 	Ok(Dec { exp, mant: Bint(int.to_signed_bytes_le()) })
 });
 #[cfg(feature = "integ-bigdecimal")]

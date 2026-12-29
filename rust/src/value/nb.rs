@@ -1,6 +1,9 @@
 use core::{fmt::Display, hash::Hash};
 
-use crate::value::macro_dump::{from_impl, partial_eq_impl, try_from_impl};
+use crate::value::{
+	ConvError,
+	macro_dump::{from_impl, partial_eq_impl, try_from_impl},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Uint {
@@ -63,9 +66,9 @@ from_impl!(u8 => Uint as U8);
 from_impl!(u16 => Uint as U16);
 from_impl!(u32 => Uint as U32);
 from_impl!(u64 => Uint as U64);
-try_from_impl!(Uint => u8, |value| value.as_u8().ok_or(()));
-try_from_impl!(Uint => u16, |value| value.as_u16().ok_or(()));
-try_from_impl!(Uint => u32, |value| value.as_u32().ok_or(()));
+try_from_impl!(Uint => u8, |value| value.as_u8().ok_or(ConvError::OutOfRange));
+try_from_impl!(Uint => u16, |value| value.as_u16().ok_or(ConvError::OutOfRange));
+try_from_impl!(Uint => u32, |value| value.as_u32().ok_or(ConvError::OutOfRange));
 from_impl!(Uint => u64, |value| value.as_u64());
 partial_eq_impl!(Uint == u8, |a, b| a.as_u64() == *b as u64);
 partial_eq_impl!(Uint == u16, |a, b| a.as_u64() == *b as u64);
@@ -139,9 +142,9 @@ from_impl!(i8 => Int as I8);
 from_impl!(i16 => Int as I16);
 from_impl!(i32 => Int as I32);
 from_impl!(i64 => Int as I64);
-try_from_impl!(Int => i8, |value| value.as_i8().ok_or(()));
-try_from_impl!(Int => i16, |value| value.as_i16().ok_or(()));
-try_from_impl!(Int => i32, |value| value.as_i32().ok_or(()));
+try_from_impl!(Int => i8, |value| value.as_i8().ok_or(ConvError::OutOfRange));
+try_from_impl!(Int => i16, |value| value.as_i16().ok_or(ConvError::OutOfRange));
+try_from_impl!(Int => i32, |value| value.as_i32().ok_or(ConvError::OutOfRange));
 from_impl!(Int => i64, |value| value.as_i64());
 partial_eq_impl!(Int == i8, |a, b| a.as_i64() == *b as i64);
 partial_eq_impl!(Int == i16, |a, b| a.as_i64() == *b as i64);

@@ -184,8 +184,13 @@ fn parse_logic<T>(
 }
 
 async fn parse_logic_async<T>(
-	src: &str, path: &str, options: ParseOptions, prov: &(dyn DeclProv + Sync),
-	mut value: T,
+	(src, path, options, prov, mut value): (
+		&str,
+		&str,
+		ParseOptions,
+		&(dyn DeclProv + Sync),
+		T,
+	),
 	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src>),
 ) -> ParseResult<T> {
 	let mut src = Source::new(src, path);
@@ -240,19 +245,25 @@ pub mod async_ {
 		src: &str, path: &str, options: ParseOptions, prov: &(dyn DeclProv + Sync),
 	) -> ParseResult<DeclFileBuilder> {
 		let file = DeclFileBuilder::new(path);
-		parse_logic_async(src, path, options, prov, file, |file, metadata, cur, scope| {
-			*file.metadata_mut() = metadata;
-			parse_decl(cur, true, file, scope, prov);
-		})
+		parse_logic_async(
+			(src, path, options, prov, file),
+			|file, metadata, cur, scope| {
+				*file.metadata_mut() = metadata;
+				parse_decl(cur, true, file, scope, prov);
+			},
+		)
 		.await
 	}
 	pub async fn parse_value(
 		src: &str, typeid: &TypeId, options: ParseOptions, prov: &(dyn DeclProv + Sync),
 	) -> ParseResult<Value> {
 		let value = Value::None;
-		parse_logic_async(src, "<value>", options, prov, value, |value, _, cur, scope| {
-			*value = value::parse_value(cur, typeid, scope, prov);
-		})
+		parse_logic_async(
+			(src, "<value>", options, prov, value),
+			|value, _, cur, scope| {
+				*value = value::parse_value(cur, typeid, scope, prov);
+			},
+		)
 		.await
 	}
 	pub async fn parse_value_file(
@@ -260,11 +271,7 @@ pub mod async_ {
 	) -> ParseResult<(Value, DeclFileBuilder)> {
 		let res = (Value::None, DeclFileBuilder::new(path));
 		parse_logic_async(
-			src,
-			path,
-			options,
-			prov,
-			res,
+			(src, path, options, prov, res),
 			|(value, file), metadata, cur, scope| {
 				*file.metadata_mut() = metadata;
 				parse_decl(cur, true, file, scope, prov);
