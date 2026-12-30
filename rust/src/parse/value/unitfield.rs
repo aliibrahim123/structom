@@ -1,6 +1,8 @@
 use alloc_crate::{format, string::String};
 use core::{fmt::Write, str::FromStr};
 
+use gramex::{Matcher, str::dec};
+
 use crate::{
 	decl::{
 		items::{ItemId, builtin_name},
@@ -177,24 +179,14 @@ pub(super) fn parse_unitfield(
 		_ => unreachable!(),
 	};
 	cur.skip_ws();
-	'zero: {
-		let start = cur.off;
-		if unitfield.allow_zero && cur.try_char('0') {
-			while cur.try_char('0') {}
-			if cur.test('.') {
-				cur.rewind(start);
-				break 'zero;
-			}
-			cur.skip_ws();
-			if !cur.is_end() {
-				cur.error(
-					format!("expected end of input in `{}` value", target()),
-					Span::new(cur.off, cur.slice.len()),
-				);
-			}
-			return Ok(acc);
-		}
+	if cur.is_end() {
+		cur.expected(dec.expected());
+		return Err(Error::InvalidValue);
 	}
+	if unitfield.allow_zero && cur.slice[cur.off..].trim().chars().all(|c| c == '0') {
+		return Ok(acc);
+	}
+
 	let is_neg = cur.try_char('-');
 	if is_neg && acc.is_uint() {
 		cur.error(

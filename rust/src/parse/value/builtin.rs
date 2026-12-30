@@ -70,11 +70,6 @@ fn parse_int(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Err
 	})
 }
 
-#[cfg(not(feature = "f16"))]
-use f32 as F16;
-#[cfg(feature = "f16")]
-use half::f16 as F16;
-
 fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, Error> {
 	let expected_value = match type_ {
 		ItemId::F16 => "`f16` value",
@@ -90,28 +85,41 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, E
 		_ => return expected(cur, expected_value, place),
 	};
 	cur.skip();
-	let value = match kind {
+	let src = cur.src.source_of(span);
+	let nb = match kind {
 		FloatKind::PosInf => f64::INFINITY,
 		FloatKind::NegInf => f64::NEG_INFINITY,
 		FloatKind::Nan => Float::F64_NAN_VALUE,
 		_ => {
-			let src = cur.src.source_of(span);
-			match f64::from_str(&src.remove_all("_", has_dash)) {
-				Ok(value) if value.is_finite() => value,
-				_ => {
-					cur.error(format!("invalid {expected_value} `{src}`"), span);
-					return Err(Error::InvalidValue);
-				}
+			let Ok(nb) = f64::from_str(&src.remove_all("_", has_dash)) else {
+				cur.error(format!("invalid {expected_value} `{src}`"), span);
+				return Err(Error::InvalidValue);
+			};
+			if match type_ {
+				#[cfg(feature = "f16")]
+				ItemId::F16 => half::f16::from_f64(nb).is_infinite(),
+				#[cfg(not(feature = "f16"))]
+				ItemId::F16 => (nb as f32).is_infinite(),
+				ItemId::F32 => (nb as f32).is_infinite(),
+				ItemId::F64 => nb.is_infinite(),
+				_ => unreachable!(),
+			} {
+				cur.error(
+					format!("float literal `{src}` is out of range for {expected_value}"),
+					span,
+				);
+				return Err(Error::InvalidValue);
 			}
+			nb
 		}
 	};
 	Ok(match type_ {
 		#[cfg(feature = "f16")]
-		ItemId::F16 => Value::Float(Float::f16(half::f16::from_f64(value))),
+		ItemId::F16 => Value::Float(Float::f16(half::f16::from_f64(nb))),
 		#[cfg(not(feature = "f16"))]
-		ItemId::F16 => Value::Float(Float::f32(value as f32)),
-		ItemId::F32 => Value::Float(Float::f32(value as f32)),
-		ItemId::F64 => Value::Float(Float::f64(value)),
+		ItemId::F16 => Value::Float(Float::f32(nb as f32)),
+		ItemId::F32 => Value::Float(Float::f32(nb as f32)),
+		ItemId::F64 => Value::Float(Float::f64(nb)),
 		_ => unreachable!(),
 	})
 }
@@ -119,18 +127,6 @@ fn parse_str(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
 	match cur.try_str() {
 		Some(str) => Ok(Value::Str(str.val.into())),
 		None => expected(cur, "`str` value", place),
-	}
-}
-fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
-	loop {
-		cur.skip_ws();
-		if cur.is_end() {
-			return None;
-		} else if let Ok(dg) = cur.eat(hex) {
-			return Some(dg.to_digit(16).unwrap() as u8);
-		} else {
-			cur.skip()
-		}
 	}
 }
 pub(super) fn parse_byte(cur: &mut StrCursor) -> Option<u8> {
@@ -147,10 +143,14 @@ fn parse_bytes(cur: &mut Cursor, len: Option<u16>) -> Result<Value, Error> {
 	let mut cur =
 		StrCursor::new(cur.src, Some(Span::new(span.start() + 3, end)), cur.errors);
 	let mut bytes = Vec::new();
-	while let Some(dg1) = parse_byte_char(&mut cur)
-		&& let Some(dg2) = parse_byte_char(&mut cur)
-	{
-		bytes.push(dg1 << 4 | dg2)
+	cur.skip_ws();
+	while !cur.is_end() {
+		if let Some(byte) = parse_byte(&mut cur) {
+			bytes.push(byte);
+		} else {
+			cur.skip();
+		};
+		cur.skip_ws();
 	}
 	if let Some(len) = len {
 		if bytes.len() != len as usize {
@@ -229,7 +229,7 @@ pub(super) fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			Some(StrTk) => parse_str(cur, ctx.place),
 			Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
 			Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
-			None | Some(KwNone) => parse_none(cur),
+			Some(KwNone) => parse_none(cur),
 			_ => expected(cur, "any value", ctx.place),
 		}
 	}

@@ -11,7 +11,6 @@ use crate::{
 		items::TypeId,
 		rich::{RichCapabilities, RichTarget},
 	},
-	utils::HashMap,
 	value::Value,
 };
 

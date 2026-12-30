@@ -8,7 +8,7 @@ use gramex::{
 
 use crate::{
 	parse::{
-		ParseError, ParseOptions, Span,
+		ParseError, ParseOptions, SchemeStrictness, Span, ValueAnnot,
 		lex::{
 			literal::{Str, parse_int, resolve_str_multiline, resolve_str_normal},
 			str_cursor::{Ident, StrCursor},
@@ -231,6 +231,14 @@ impl<'src> Cursor<'src, '_> {
 			self.skip_until(|cur| cur.try_symbol(close));
 		}
 		item
+	}
+	pub(crate) fn with_builtin_opts<T>(&mut self, fun: impl FnOnce(&mut Self) -> T) -> T {
+		let prev_opts = self.options.clone();
+		self.options.value_annot = ValueAnnot::NONE;
+		self.options.schema_strictness = SchemeStrictness::ALL;
+		let res = fun(self);
+		self.options = prev_opts;
+		res
 	}
 	#[cold]
 	pub(crate) fn expected(&mut self, expected: impl Into<Expected>) {

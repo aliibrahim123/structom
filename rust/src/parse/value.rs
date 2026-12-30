@@ -166,8 +166,8 @@ fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Err
 	}
 
 	if ctx.place == Place::MapKey
+		&& (*typeid == TypeId::STR || *typeid == TypeId::ANY)
 		&& cur.test_next(Equal, 1)
-		&& typeid.params()[0] == TypeId::STR
 		&& let Some(key) = cur.try_ident()
 	{
 		return Ok(Value::Str(key.val.into()));

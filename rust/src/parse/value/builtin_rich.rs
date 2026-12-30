@@ -7,7 +7,7 @@ use crate::{
 		lex::{
 			token_cursor::*,
 			tokenize::{parse_float_base, parse_int_base},
-			tokens::{IntBase, Span, TokenKind},
+			tokens::{IntBase, Sign, Span, TokenKind},
 		},
 		value::{
 			Ctx, Error,
@@ -23,7 +23,7 @@ use gramex::str::hex;
 
 pub(super) fn parse_uuid(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	let uuid = if cur.test(Bytes) | cur.test(BracketOpen) {
-		parse_list(cur, &TypeId::U8, Some(16), ctx)?
+		cur.with_builtin_opts(|cur| parse_list(cur, &TypeId::U8, Some(16), ctx))?
 			.into_type::<[u8; 16]>()
 			.ok_or(Error::InvalidValue)?
 	} else if let Some(str) = cur.try_str() {
@@ -49,7 +49,8 @@ pub(super) fn parse_uuid(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 }
 pub(super) fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(BraceOpen) {
-		let raw = parse_builtin(cur, &COLOR_RAW_TYPEID, ctx)?;
+		let raw =
+			cur.with_builtin_opts(|cur| parse_builtin(cur, &COLOR_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
 		let color = Color {
 			r: raw.take_field(FieldId(0)).unwrap().as_u8().unwrap_or(0),
@@ -82,21 +83,28 @@ pub(super) fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 }
 pub(super) fn parse_bint(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(Bytes) | cur.test(BracketOpen) {
-		let value = parse_list(cur, &TypeId::U8, None, ctx)?;
+		let value =
+			cur.with_builtin_opts(|cur| parse_list(cur, &TypeId::U8, None, ctx))?;
 		Ok(Value::Bint(Bint(value.try_into().map_err(|_| Error::InvalidValue)?)))
 	} else if let Some(str) = cur.try_str() {
 		#[cfg(feature = "rich-bint")]
 		return {
 			let mut cur = cur.enter_str(&str);
-			let Some(TokenKind::Int { base, has_dash, .. }) =
+			let start = cur.off;
+			let Some(TokenKind::Int { base, has_dash, sign }) =
 				parse_int_base(&mut cur, None)
 			else {
 				return Err(Error::InvalidValue);
 			};
-			let start = cur.off + if base == IntBase::Dec { 0 } else { 2 };
-			let raw = &cur.slice[start..cur.off].remove_all("_", has_dash);
-			let nb =
+			let skip = usize::from(sign != Sign::None)
+				+ if base == IntBase::Dec { 0 } else { 2 };
+			let raw = &cur.slice[start + skip..cur.off].remove_all("_", has_dash);
+			let mut nb =
 				num_bigint::BigInt::parse_bytes(raw.as_bytes(), base.as_nb()).unwrap();
+			if sign == Sign::Neg {
+				nb = -nb;
+			}
+
 			if !cur.is_end() {
 				cur.error(
 					"expected end of input in `bint` value".into(),
@@ -114,7 +122,8 @@ pub(super) fn parse_bint(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 
 pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(BraceOpen) {
-		let raw = parse_builtin(cur, &DEC_RAW_TYPEID, ctx)?;
+		let raw =
+			cur.with_builtin_opts(|cur| parse_builtin(cur, &DEC_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
 		let mut value = Dec {
 			exp: raw.take_field(FieldId(0)).unwrap().as_i32().unwrap_or(0),
@@ -172,10 +181,12 @@ pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 
 pub(super) fn parse_dur(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(Int) {
-		let Some(dur) = cur.int(&"`i64` value", i64::MIN, i64::MAX as u64) else {
+		let Some((mag, is_neg, _)) = cur.int(&"`i64` value", i64::MIN, i64::MAX as u64)
+		else {
 			return Err(Error::InvalidValue);
 		};
-		Ok(Value::Dur(Dur(dur.0 as i64)))
+		let value = if is_neg { mag.wrapping_neg() } else { mag };
+		Ok(Value::Dur(Dur(value as i64)))
 	} else if cur.test(StrTk) {
 		#[cfg(feature = "rich-dur")]
 		return {
@@ -183,7 +194,9 @@ pub(super) fn parse_dur(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 
 			let item = private_file().item_by_id(DUR_RAW_TYPEID.item()).unwrap();
 			let unitfield = item.rich_notation().as_unitfield().unwrap();
-			parse_unitfield(cur, unitfield, &|| "dur".into(), ctx)
+			cur.with_builtin_opts(|cur| {
+				parse_unitfield(cur, unitfield, &|| "dur".into(), ctx)
+			})
 		};
 		#[cfg(not(feature = "rich-dur"))]
 		return Ok(Value::Str(cur.str().unwrap().val.into()));

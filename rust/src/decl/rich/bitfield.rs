@@ -136,7 +136,7 @@ pub(super) fn set_bitfield_caps(target: RichTarget, caps: &mut RichCapabilities)
 			if union.variants().iter().all(|var| var.body().is_none()) =>
 		{
 			caps.bitfield_target = BitFieldTarget::Union;
-			caps.bitfield_size = union.tag_type().bits() as u16;
+			caps.bitfield_size = union.largest_variant.bit_width() as u16;
 		}
 		_ => {}
 	}

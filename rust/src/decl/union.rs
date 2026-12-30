@@ -108,7 +108,7 @@ impl TagType {
 #[derive(Debug, Clone)]
 pub struct Union {
 	tag_type: TagType,
-	largest_variant: u32,
+	pub(crate) largest_variant: u32,
 	pub(crate) variants: ItemStore<Variant, { u32::MAX }, true>,
 }
 impl Default for Union {

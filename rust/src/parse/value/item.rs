@@ -89,11 +89,16 @@ pub(super) fn parse_fields(
 
 	if fields.required() != spec_required {
 		let mut msg = String::from("not all required fields are specified, missing ");
-		for (ind, field) in fields.iter().filter(|f| !f.is_optional()).enumerate() {
-			if ind != 0 {
+		let mut is_first = true;
+		for field in fields.iter() {
+			if field.is_optional() || !struct_.field(field.id()).is_none() {
+				continue;
+			}
+			if !is_first {
 				msg.push_str(", ");
 			}
 			write!(msg, "\"{}\"", field.name()).unwrap();
+			is_first = false;
 		}
 		cur.error(msg, start.join(cur.prev().span));
 	}

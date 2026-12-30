@@ -112,7 +112,8 @@ pub(super) fn parse_str(cur: &mut StrCursor) -> Option<Inst> {
 pub(super) fn parse_inst(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(BraceOpen) {
 		let start = cur.span_here();
-		let raw = parse_builtin(cur, &INST_RAW_TYPEID, ctx)?;
+		let raw =
+			cur.with_builtin_opts(|cur| parse_builtin(cur, &INST_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
 		let secs = raw.take_field(FieldId(0)).unwrap().as_i64().unwrap_or(0);
 		let nanos = raw.take_field(FieldId(1)).unwrap().as_u32().unwrap_or(0);

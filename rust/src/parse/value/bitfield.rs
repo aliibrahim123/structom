@@ -95,6 +95,7 @@ fn parse_value(
 			} else {
 				let target = || typeid.display(ctx.prov).to_string();
 				parse_struct(cur, bitfield, offset, base, specified, &target, ctx);
+				write_field(specified, 1, offset);
 				return;
 			}
 		}
@@ -106,7 +107,7 @@ fn parse_value(
 fn skip_value(cur: &mut Cursor) -> bool {
 	cur.try_symbol(Int) || cur.try_symbol(KwTrue) || cur.try_symbol(KwFalse) || {
 		skip_typeid(cur);
-		cur.skip_block(Block::Brace)
+		cur.skip_block(Block::Brace) || cur.try_symbol(Dot) && cur.try_ident().is_some()
 	}
 }
 
