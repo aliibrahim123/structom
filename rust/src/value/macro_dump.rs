@@ -1,3 +1,5 @@
+use core::any::TypeId;
+
 use alloc_crate::{borrow::Cow, boxed::Box, string::String, vec::Vec};
 use compact_str::CompactString;
 
@@ -196,25 +198,24 @@ from_impl!(Box<str> => Value as Str, |value| value.into());
 from_impl!(Cow<'_, str> => Value as Str, |value| value.into());
 from_impl!(CompactString => Value as Str);
 
-impl<T: TryFrom<Value>> TryFrom<Value> for Vec<T> {
-	type Error = ();
+impl<T: TryFrom<Value, Error = ConvError>> TryFrom<Value> for Vec<T> {
+	type Error = ConvError;
 	fn try_from(value: Value) -> Result<Self, Self::Error> {
 		match value {
-			Value::Arr(arr) => {
-				arr.into_iter().map(T::try_from).collect::<Result<_, _>>().map_err(|_| ())
+			Value::Arr(arr) => arr.into_iter().map(T::try_from).collect(),
+			Value::List(list) => list.into_iter().map(T::try_from).collect(),
+			Value::Bytes(bytes) => {
+				bytes.into_iter().map(|b| T::try_from(Value::from(b))).collect()
 			}
-			Value::List(l) => {
-				l.into_iter().map(T::try_from).collect::<Result<_, _>>().map_err(|_| ())
-			}
-			_ => Err(()),
+			_ => Err(ConvError::OtherVariant),
 		}
 	}
 }
-impl<T: TryFrom<Value>, const N: usize> TryFrom<Value> for [T; N] {
-	type Error = ();
-	fn try_from(value: Value) -> Result<Self, ()> {
+impl<T: TryFrom<Value, Error = ConvError>, const N: usize> TryFrom<Value> for [T; N] {
+	type Error = ConvError;
+	fn try_from(value: Value) -> Result<Self, Self::Error> {
 		let v: Vec<T> = value.try_into()?;
-		v.try_into().map_err(|_| ())
+		v.try_into().map_err(|_| ConvError::MismatchLen)
 	}
 }
 try_from_impl!(Value as Str => String, |value| value.into());

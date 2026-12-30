@@ -21,7 +21,7 @@ use crate::{
 		},
 	},
 	utils::StrExt,
-	value::{Float, Int, Uint, Value},
+	value::{Float, Int, Map, Uint, Value},
 };
 use alloc_crate::{format, string::ToString, vec::Vec};
 use gramex::str::hex;
@@ -90,35 +90,29 @@ fn parse_float(cur: &mut Cursor, type_: ItemId, place: Place) -> Result<Value, E
 		_ => return expected(cur, expected_value, place),
 	};
 	cur.skip();
-	Ok(match (kind, type_) {
-		(FloatKind::PosInf, ItemId::F16) => Value::Float(F16::INFINITY.into()),
-		(FloatKind::PosInf, ItemId::F32) => Value::Float(Float::F32(f32::INFINITY)),
-		(FloatKind::PosInf, ItemId::F64) => Value::Float(Float::F64(f64::INFINITY)),
-		(FloatKind::NegInf, ItemId::F16) => Value::Float(F16::NEG_INFINITY.into()),
-		(FloatKind::NegInf, ItemId::F32) => Value::Float(Float::F32(f32::NEG_INFINITY)),
-		(FloatKind::NegInf, ItemId::F64) => Value::Float(Float::F64(f64::NEG_INFINITY)),
-		#[cfg(feature = "f16")]
-		(FloatKind::Nan, ItemId::F16) => Value::Float(Float::F16_NAN),
-		#[cfg(not(feature = "f16"))]
-		(FloatKind::Nan, ItemId::F16) => Value::Float(Float::F32_NAN),
-		(FloatKind::Nan, ItemId::F32) => Value::Float(Float::F32_NAN),
-		(FloatKind::Nan, ItemId::F64) => Value::Float(Float::F64_NAN),
+	let value = match kind {
+		FloatKind::PosInf => f64::INFINITY,
+		FloatKind::NegInf => f64::NEG_INFINITY,
+		FloatKind::Nan => Float::F64_NAN_VALUE,
 		_ => {
 			let src = cur.src.source_of(span);
-			let Ok(value) = f64::from_str(&src.remove_all("_", has_dash)) else {
-				cur.error(format!("invalid {expected_value} `{src}`"), span);
-				return Err(Error::InvalidValue);
-			};
-			match type_ {
-				#[cfg(feature = "f16")]
-				ItemId::F16 => Value::Float(Float::f16(half::f16::from_f64(value))),
-				#[cfg(not(feature = "f16"))]
-				ItemId::F16 => Value::Float(Float::f32(value as f32)),
-				ItemId::F32 => Value::Float(Float::f32(value as f32)),
-				ItemId::F64 => Value::Float(Float::f64(value)),
-				_ => unreachable!(),
+			match f64::from_str(&src.remove_all("_", has_dash)) {
+				Ok(value) if value.is_finite() => value,
+				_ => {
+					cur.error(format!("invalid {expected_value} `{src}`"), span);
+					return Err(Error::InvalidValue);
+				}
 			}
 		}
+	};
+	Ok(match type_ {
+		#[cfg(feature = "f16")]
+		ItemId::F16 => Value::Float(Float::f16(half::f16::from_f64(value))),
+		#[cfg(not(feature = "f16"))]
+		ItemId::F16 => Value::Float(Float::f32(value as f32)),
+		ItemId::F32 => Value::Float(Float::f32(value as f32)),
+		ItemId::F64 => Value::Float(Float::f64(value)),
+		_ => unreachable!(),
 	})
 }
 fn parse_str(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
@@ -130,14 +124,19 @@ fn parse_str(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
 fn parse_byte_char(cur: &mut StrCursor) -> Option<u8> {
 	loop {
 		cur.skip_ws();
-		if let Ok(dg) = cur.eat(hex) {
-			return Some(dg.to_digit(16).unwrap() as u8);
-		} else if cur.is_end() {
+		if cur.is_end() {
 			return None;
+		} else if let Ok(dg) = cur.eat(hex) {
+			return Some(dg.to_digit(16).unwrap() as u8);
 		} else {
 			cur.skip()
 		}
 	}
+}
+pub(super) fn parse_byte(cur: &mut StrCursor) -> Option<u8> {
+	let dg1 = cur.eat(hex).ok()?.to_digit(16).unwrap() as u8;
+	let dg2 = cur.eat(hex).ok()?.to_digit(16).unwrap() as u8;
+	Some(dg1 << 4 | dg2)
 }
 fn parse_bytes(cur: &mut Cursor, len: Option<u16>) -> Result<Value, Error> {
 	let Ok(Token { kind: TokenKind::Bytes { unterminated }, span }) = cur.eat(Bytes)
@@ -146,7 +145,7 @@ fn parse_bytes(cur: &mut Cursor, len: Option<u16>) -> Result<Value, Error> {
 	};
 	let end = span.end() - if unterminated { 0 } else { 1 };
 	let mut cur =
-		StrCursor::new(cur.src, Some(Span::new(span.start() + 1, end)), cur.errors);
+		StrCursor::new(cur.src, Some(Span::new(span.start() + 3, end)), cur.errors);
 	let mut bytes = Vec::new();
 	while let Some(dg1) = parse_byte_char(&mut cur)
 		&& let Some(dg2) = parse_byte_char(&mut cur)
@@ -202,18 +201,21 @@ fn parse_map(
 		let (key, value) = (key_id.display(ctx.prov), value_id.display(ctx.prov));
 		return expected(cur, &format!("`map<{key}, {value}>` value"), ctx.place);
 	}
-	let items = cur.delim_list::<_, Vec<_>>(Block::Brace, |cur| {
-		let key = parse_collection_item(cur, key_id, ctx.with_place(Place::MapKey));
+	let mut map = Map::new();
+	cur.delim_list::<(), ()>(Block::Brace, |cur| {
+		let start = cur.span_here();
+		let key = parse_collection_item(cur, key_id, ctx.with_place(Place::MapKey))?;
 		_ = cur.eat(Equal);
-		let value = parse_collection_item(cur, value_id, ctx.with_place(Place::Normal));
-		key.zip(value)
+		let value = parse_collection_item(cur, value_id, ctx.with_place(Place::Normal))?;
+		if map.insert(key, value).is_some() {
+			cur.error(
+				"multiple `map` entires with the same key".into(),
+				start.join(cur.prev().span),
+			);
+		}
+		Some(())
 	});
-	Ok(Value::Map(items.into_iter().collect()))
-}
-pub(super) fn parse_byte(cur: &mut StrCursor) -> Option<u8> {
-	let dg1 = cur.eat(hex).ok()?.to_digit(16).unwrap() as u8;
-	let dg2 = cur.eat(hex).ok()?.to_digit(16).unwrap() as u8;
-	Some(dg1 << 4 | dg2)
+	Ok(Value::Map(map))
 }
 
 pub(super) fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
@@ -270,7 +272,7 @@ pub(crate) fn parse_builtin(
 		{
 			let fields = item.as_struct().unwrap().as_fields().unwrap();
 			let target = || typeid.display(ctx.prov).to_string();
-			parse_fields(cur, fields, &target, ctx)
+			parse_fields(cur, fields, typeid, &target, ctx)
 		}
 		_ => unresolved_type(cur, typeid, ctx),
 	}

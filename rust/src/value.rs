@@ -31,6 +31,7 @@ pub use crate::value::{
 pub enum ConvError {
 	OtherVariant,
 	OutOfRange,
+	MismatchLen,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash, Eq, Default)]
@@ -77,8 +78,11 @@ impl Value {
 	pub fn take(&mut self) -> Self {
 		core::mem::take(self)
 	}
-	pub fn variant(tag: VariantTag, value: impl Into<Value>) -> Self {
-		Self::Variant(Variant::tagged(tag, value))
+	pub fn variant(tag: VariantTag, value: Option<impl Into<Value>>) -> Self {
+		match value {
+			Some(value) => Self::Variant(Variant::tagged(tag, value)),
+			None => Self::Variant(Variant::unit(tag)),
+		}
 	}
 	pub fn typeid(&self) -> Option<TypeId> {
 		Some(match self {
@@ -146,9 +150,10 @@ impl Value {
 				ItemId::F64 => Value::Float(Float::F64(0.)),
 				ItemId::STR => Value::Str(CompactString::default()),
 				ItemId::LIST => Value::List(Vec::new()),
-				ItemId::ARR => Value::Arr(
-					vec![Value::None; typeid.arr_param().unwrap().1 as usize].into(),
-				),
+				ItemId::ARR => {
+					let (elem, len) = typeid.arr_param().unwrap();
+					Value::Arr(vec![Value::default_of(&elem, prov); len as usize].into())
+				}
 				ItemId::MAP => Value::Map(Map::default()),
 				ItemId::INST => Value::Inst(Inst::default()),
 				ItemId::DUR => Value::Dur(Dur::default()),

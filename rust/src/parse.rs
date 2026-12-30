@@ -48,7 +48,7 @@ pub struct ParseOptions {
 	pub allowed_profile: Profile,
 	pub max_depth: Option<NonZeroU16>,
 	pub max_errors: Option<NonZeroU16>,
-	pub strict_schema: SchemeStrictness,
+	pub schema_strictness: SchemeStrictness,
 	#[doc(hidden)]
 	pub __priv: (),
 }
@@ -61,7 +61,7 @@ impl Default for ParseOptions {
 			allowed_profile: Profile::supported(),
 			max_depth: Some(128.try_into().unwrap()),
 			max_errors: Some(64.try_into().unwrap()),
-			strict_schema: SchemeStrictness::LOSS,
+			schema_strictness: SchemeStrictness::LOSS,
 			__priv: (),
 		}
 	}

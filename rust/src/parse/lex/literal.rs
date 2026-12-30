@@ -28,20 +28,20 @@ impl Display for Str<'_> {
 }
 
 pub(crate) trait LocalCursor {
-	fn src(&self) -> &Source<'_>;
+	fn text(&self) -> &str;
 	fn error(&mut self, msg: String, span: Span);
 }
 impl LocalCursor for Cursor<'_, '_> {
-	fn src(&self) -> &Source<'_> {
-		&self.src
+	fn text(&self) -> &str {
+		self.src.str
 	}
 	fn error(&mut self, msg: String, span: Span) {
 		self.error(msg, span)
 	}
 }
 impl LocalCursor for StrCursor<'_, '_> {
-	fn src(&self) -> &Source<'_> {
-		&self.src
+	fn text(&self) -> &str {
+		self.slice
 	}
 	fn error(&mut self, msg: String, span: Span) {
 		self.error(msg, span)
@@ -61,7 +61,8 @@ pub(crate) fn parse_int(
 
 	let dg_start =
 		if sign != Sign::None { 1 } else { 0 } + if base != IntBase::Dec { 2 } else { 0 };
-	let digits = &cur.src().source_of(span)[dg_start..].remove_all("_", has_dash);
+	let digits =
+		&cur.text()[span.start() + dg_start..span.end()].remove_all("_", has_dash);
 	let is_neg = sign == Sign::Neg;
 
 	let Some(mag) = u64::from_str_radix(digits, radix).ok().filter(|&mag| {
@@ -71,7 +72,7 @@ pub(crate) fn parse_int(
 			if is_neg { mag <= min.unsigned_abs() } else { mag <= max }
 		}
 	}) else {
-		let raw = cur.src().source_of(token.span);
+		let raw = &cur.text()[span.start()..span.end()];
 		cur.error(
 			format!(
 				"number `{raw}` is out of range for {kind}, valid range is `{min}`..`{max}`"

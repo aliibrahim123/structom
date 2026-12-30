@@ -281,6 +281,7 @@ fn parse_root_level_item<'src>(
 	let Continue((item, _)) = parse_item(cur, ctx, |cur, _, _| {
 		cur.skip();
 		let name = cur.try_ident().unwrap_or_default();
+		cur.skip_block(Block::Angle);
 		Continue((kind, name, id))
 	}) else {
 		unreachable!()

@@ -278,7 +278,6 @@ pub(super) fn rich_post_process(
 		resolve_rich(cur, rich, RichOwner::Variant(id, *tag), file, scope, prov);
 	}
 }
-
 fn resolve_fields_defaults(
 	cur: &mut Cursor, defaults: &mut [FieldDefault], fields: &Fields,
 	file: &DeclFileBuilder, scope: &mut Scope, prov: &dyn DeclProv,

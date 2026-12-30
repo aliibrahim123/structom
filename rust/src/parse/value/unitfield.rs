@@ -39,7 +39,9 @@ fn parse_unitfield_number(
 		_ => unreachable!(),
 	};
 	if cur.off == start {
-		cur.skip();
+		if !cur.is_end() {
+			cur.skip()
+		};
 		return Ok(());
 	}
 	let Some(nb_kind) = nb_kind else { return Ok(()) };
@@ -61,7 +63,7 @@ fn parse_unitfield_number(
 			return Ok(());
 		}
 	};
-	*cur_unit = index + 1;
+	*cur_unit += index + 1;
 
 	match acc {
 		Value::Uint(_) | Value::Int(_) => {
@@ -113,9 +115,10 @@ fn parse_unitfield_number(
 				cur.error(format!("invalid unit `{unit}` float value `{src}`"), span);
 				return Ok(());
 			};
+			let max = def.max().filter(|_| !first).map(|max| max.as_f64().unwrap());
 			if nb == 0.
 				|| def.min().is_some_and(|min| nb < min.as_f64().unwrap())
-				|| def.max().is_some_and(|max| nb > max.as_f64().unwrap())
+				|| max.is_some_and(|max| nb > max)
 			{
 				let mut msg = format!(
 					"float `{src}` is out of range for `{unit}`, valid range is "
@@ -124,8 +127,8 @@ fn parse_unitfield_number(
 					msg.write_fmt(format_args!("`{}`", min.as_f64().unwrap())).unwrap()
 				}
 				msg.push_str("..");
-				if let Some(max) = def.max() {
-					msg.write_fmt(format_args!("`{}`", max.as_f64().unwrap())).unwrap()
+				if let Some(max) = max {
+					msg.write_fmt(format_args!("`{max}`")).unwrap()
 				}
 				cur.error(msg, span);
 				return Ok(());
@@ -133,12 +136,10 @@ fn parse_unitfield_number(
 			let nb = nb.mul_add(def.mult().as_f64().unwrap(), acc.as_f64());
 			match acc {
 				#[cfg(feature = "f16")]
-				Float::F16(acc)
-					if let nb = half::f16::from_f64(nb)
-						&& nb.is_finite() =>
-				{
+				#[rustfmt::skip]
+				Float::F16(acc) if let nb = half::f16::from_f64(nb) && nb.is_finite() => {
 					*acc = nb
-				}
+				},
 				Float::F32(acc) if (nb as f32).is_finite() => *acc = nb as f32,
 				Float::F64(acc) if nb.is_finite() => *acc = nb,
 				_ => return Err(ValueOverflow),
@@ -168,21 +169,31 @@ pub(super) fn parse_unitfield(
 		ItemId::I64 => Value::Int(Int::I64(0)),
 		#[cfg(feature = "f16")]
 		ItemId::F16 => Value::Float(Float::F16(half::f16::ZERO)),
+		#[cfg(not(feature = "f16"))]
+		ItemId::F16 => Value::Float(Float::F32(0.)),
 		ItemId::F32 => Value::Float(Float::F32(0.)),
 		ItemId::F64 => Value::Float(Float::F64(0.)),
 		ItemId::BINT | ItemId::DEC => return Ok(Value::Str(str.val.into())),
 		_ => unreachable!(),
 	};
 	cur.skip_ws();
-	if unitfield.allow_zero && cur.try_char('0') {
-		cur.skip_ws();
-		if !cur.is_end() {
-			cur.error(
-				format!("expected end of input in `{}` value", target()),
-				Span::new(cur.off, cur.slice.len()),
-			);
+	'zero: {
+		let start = cur.off;
+		if unitfield.allow_zero && cur.try_char('0') {
+			while cur.try_char('0') {}
+			if cur.test('.') {
+				cur.rewind(start);
+				break 'zero;
+			}
+			cur.skip_ws();
+			if !cur.is_end() {
+				cur.error(
+					format!("expected end of input in `{}` value", target()),
+					Span::new(cur.off, cur.slice.len()),
+				);
+			}
+			return Ok(acc);
 		}
-		return Ok(acc);
 	}
 	let is_neg = cur.try_char('-');
 	if is_neg && acc.is_uint() {

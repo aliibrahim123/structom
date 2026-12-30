@@ -7,7 +7,7 @@ use crate::{
 		lex::{
 			token_cursor::*,
 			tokenize::{parse_float_base, parse_int_base},
-			tokens::{Span, TokenKind},
+			tokens::{IntBase, Span, TokenKind},
 		},
 		value::{
 			Ctx, Error,
@@ -83,17 +83,17 @@ pub(super) fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 pub(super) fn parse_bint(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(Bytes) | cur.test(BracketOpen) {
 		let value = parse_list(cur, &TypeId::U8, None, ctx)?;
-		Ok(Value::Bint(Bint(value.try_into().unwrap())))
+		Ok(Value::Bint(Bint(value.try_into().map_err(|_| Error::InvalidValue)?)))
 	} else if let Some(str) = cur.try_str() {
 		#[cfg(feature = "rich-bint")]
 		return {
 			let mut cur = cur.enter_str(&str);
-			let start = cur.off;
 			let Some(TokenKind::Int { base, has_dash, .. }) =
 				parse_int_base(&mut cur, None)
 			else {
 				return Err(Error::InvalidValue);
 			};
+			let start = cur.off + if base == IntBase::Dec { 0 } else { 2 };
 			let raw = &cur.slice[start..cur.off].remove_all("_", has_dash);
 			let nb =
 				num_bigint::BigInt::parse_bytes(raw.as_bytes(), base.as_nb()).unwrap();
@@ -116,9 +116,18 @@ pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(BraceOpen) {
 		let raw = parse_builtin(cur, &DEC_RAW_TYPEID, ctx)?;
 		let mut raw = raw.into_struct().unwrap();
-		let value = Dec {
+		let mut value = Dec {
 			exp: raw.take_field(FieldId(0)).unwrap().as_i32().unwrap_or(0),
 			mant: raw.take_field(FieldId(1)).unwrap().into_bint().unwrap_or_default(),
+		};
+		#[cfg(feature = "rich-dec")]
+		{
+			let dec = bigdecimal::BigDecimal::from_bigint(
+				bigdecimal::num_bigint::BigInt::from_signed_bytes_le(&value.mant.0),
+				-(value.exp as i64),
+			);
+			let (mant, scale) = dec.normalized().into_bigint_and_exponent();
+			value = Dec { exp: -scale as i32, mant: Bint(mant.to_signed_bytes_le()) };
 		};
 		Ok(Value::Dec(Box::new(value)))
 	} else if let Some(str) = cur.try_str() {
@@ -136,7 +145,7 @@ pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			let raw = &cur.slice[start..cur.off].remove_all("_", has_dash);
 			let Some((exp, mant)) =
 				bigdecimal::BigDecimal::from_str(&raw).ok().and_then(|nb| {
-					let (mant, scale) = nb.into_bigint_and_exponent();
+					let (mant, scale) = nb.normalized().into_bigint_and_exponent();
 					Some((
 						scale.checked_neg().and_then(|e| i32::try_from(e).ok())?,
 						Bint(mant.to_signed_bytes_le()),
@@ -163,7 +172,7 @@ pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 
 pub(super) fn parse_dur(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(Int) {
-		let Some(dur) = cur.int(&"`i64` value", 0, i64::MAX as u64) else {
+		let Some(dur) = cur.int(&"`i64` value", i64::MIN, i64::MAX as u64) else {
 			return Err(Error::InvalidValue);
 		};
 		Ok(Value::Dur(Dur(dur.0 as i64)))

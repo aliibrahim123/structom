@@ -25,6 +25,7 @@ use alloc_crate::{
 	format,
 	string::{String, ToString},
 };
+use core::fmt::Write;
 
 fn add_field(
 	cur: &mut Cursor, struct_: &mut Struct, field: &Field, value: Value, span: Span,
@@ -38,7 +39,8 @@ fn add_field(
 	}
 }
 pub(super) fn parse_fields(
-	cur: &mut Cursor, fields: &Fields, target: &dyn Fn() -> String, ctx: Ctx,
+	cur: &mut Cursor, fields: &Fields, typeid: &TypeId, target: &dyn Fn() -> String,
+	ctx: Ctx,
 ) -> Result<Value, Error> {
 	if !cur.test(BraceOpen) && !(fields.tree().is_some() && cur.test(BracketOpen)) {
 		let exp = format!("`{}` value", target());
@@ -58,14 +60,17 @@ pub(super) fn parse_fields(
 		}
 		let Some(name) = cur.ident() else { return None };
 		let Some(field) = fields.field_by_name(name.val) else {
-			let msg = format!("`{}` doesnt contains \"{name}\" field", target());
-			cur.error(msg, name.span);
+			if !cur.options.schema_strictness.undefined_fields() {
+				let msg = format!("`{}` doesnt contains \"{name}\" field", target());
+				cur.error(msg, name.span);
+			}
 			return None;
 		};
 
 		_ = cur.eat(Equal);
 		let place = if field.is_optional() { Place::Optional } else { Place::Normal };
-		if let Ok(value) = parse_entry(cur, field.typeid(), Ctx { place, ..ctx }) {
+		let typeid = field.typeid().resolve_params(typeid.params());
+		if let Ok(value) = parse_entry(cur, &typeid, Ctx { place, ..ctx }) {
 			add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
 		}
 		Some(())
@@ -74,18 +79,23 @@ pub(super) fn parse_fields(
 	if let Some(children) = fields.tree()
 		&& cur.test(BracketOpen)
 	{
-		let params = children.typeid().params();
 		let start = cur.span_here();
-		let list = parse_list(cur, &params[0], params.get(1).map(|t| t.item().0), ctx);
+		let params = children.typeid().params();
+		let typeid = params[0].resolve_params(typeid.params());
+		let list = parse_list(cur, &typeid, params.get(1).map(|t| t.item().0), ctx);
 		let span = start.join(cur.prev().span);
 		add_field(cur, &mut struct_, children, list.unwrap(), span, &mut spec_required);
 	}
 
 	if fields.required() != spec_required {
-		cur.error(
-			"not all required fields are specified".into(),
-			start.join(cur.prev().span),
-		);
+		let mut msg = String::from("not all required fields are specified, missing ");
+		for (ind, field) in fields.iter().filter(|f| !f.is_optional()).enumerate() {
+			if ind != 0 {
+				msg.push_str(", ");
+			}
+			write!(msg, "\"{}\"", field.name()).unwrap();
+		}
+		cur.error(msg, start.join(cur.prev().span));
 	}
 
 	Ok(Value::Struct(struct_))
@@ -124,7 +134,7 @@ fn parse_body(
 	let new_ctx =
 		if rich_notation.is_rich() { ctx.with_place(Place::RichRaw) } else { ctx };
 	let value = match body {
-		Body::Fields(fields) => parse_fields(cur, fields, target, new_ctx),
+		Body::Fields(fields) => parse_fields(cur, fields, typeid, target, new_ctx),
 		Body::Tagged(inner) => {
 			parse_base(cur, &inner.resolve_params(typeid.params()), new_ctx)
 		}
@@ -151,9 +161,9 @@ fn parse_variant(
 
 	if let Some(body) = var.body() {
 		let target = || format!("{}.{}", typeid.display(ctx.prov), var.name());
-		parse_body(cur, body, var.rich_notation(), typeid, &target, ctx)
+		parse_body(cur, body, var.rich_notation(), typeid, &target, ctx).map(Some)
 	} else {
-		Ok(Value::None)
+		Ok(None)
 	}
 	.map(|value| Value::variant(var.tag(), value))
 }
@@ -171,9 +181,13 @@ pub(super) fn parse_item(
 	if let Some(body) = item.as_struct() {
 		parse_body(cur, body, rich_not, typeid, &target, ctx)
 	} else if let Some(union) = item.as_union() {
-		let dot = cur.eat(Dot).is_ok();
-		if !dot && rich_not.is_rich() {
-			return parse_rich(cur, rich_not, Err(Error::MismatchType), &target, ctx);
+		let dot = cur.try_symbol(Dot);
+		if !dot {
+			if rich_not.is_rich() {
+				return parse_rich(cur, rich_not, Err(Error::MismatchType), &target, ctx);
+			} else {
+				cur.expected("`.`");
+			}
 		}
 		parse_variant(cur, union, typeid, ctx)
 	} else {

@@ -5,15 +5,19 @@ use alloc_crate::{
 };
 
 use crate::{
-	decl::rich::{BitField, BitFieldTarget, BitFieldType},
+	decl::{
+		items::TypeId,
+		rich::{BitField, BitFieldTarget, BitFieldType},
+	},
 	parse::{
 		lex::{token_cursor::*, tokens::Block},
+		typespec::skip_typeid,
 		value::{Ctx, Error, expected, parse_entry_typespec},
 	},
 	value::{Uint, Value},
 };
 
-fn write_bit_field(base: &mut Value, value: u64, offset: u16) {
+fn write_field(base: &mut Value, value: u64, offset: u16) {
 	match base {
 		Value::Uint(Uint::U8(base)) => *base |= (value << offset) as u8,
 		Value::Uint(Uint::U16(base)) => *base |= (value << offset) as u16,
@@ -33,7 +37,7 @@ fn write_bit_field(base: &mut Value, value: u64, offset: u16) {
 	}
 }
 
-fn get_bit_field(value: &Value, offset: u16) -> bool {
+fn get_field(value: &Value, offset: u16) -> bool {
 	match value {
 		Value::Uint(Uint::U8(base)) => *base >> offset & 1 == 1,
 		Value::Uint(Uint::U16(base)) => *base >> offset & 1 == 1,
@@ -44,7 +48,7 @@ fn get_bit_field(value: &Value, offset: u16) -> bool {
 	}
 }
 
-fn parse_bitfield_value(
+fn parse_value(
 	cur: &mut Cursor, offset: u16, type_: &BitFieldType, base: &mut Value,
 	specified: &mut Value, ctx: Ctx,
 ) {
@@ -55,6 +59,14 @@ fn parse_bitfield_value(
 				if size.get() == 64 { u64::MAX } else { 2u64.pow(size.get() as u32) - 1 };
 			let Some(nb) = cur.int(&kind, 0, max) else { return };
 			nb.0
+		}
+		BitFieldType::Typed(typeid) if *typeid == TypeId::BOOL => {
+			cur.try_ident_kw("bool");
+			let is_true = cur.try_symbol(KwTrue);
+			if !is_true && !cur.try_symbol(KwFalse) {
+				cur.expected("`bool` value");
+			}
+			is_true as u64
 		}
 		BitFieldType::Typed(typeid) => {
 			let Some(item) =
@@ -82,24 +94,35 @@ fn parse_bitfield_value(
 				def.tag().value() as u64
 			} else {
 				let target = || typeid.display(ctx.prov).to_string();
-				parse_bitfield_struct(
-					cur, bitfield, offset, base, specified, &target, ctx,
-				);
+				parse_struct(cur, bitfield, offset, base, specified, &target, ctx);
 				return;
 			}
 		}
 	};
-	write_bit_field(specified, 1, offset);
-	write_bit_field(base, value, offset);
+	write_field(specified, 1, offset);
+	write_field(base, value, offset);
 }
 
-fn parse_bitfield_struct(
+fn skip_value(cur: &mut Cursor) -> bool {
+	cur.try_symbol(Int) || cur.try_symbol(KwTrue) || cur.try_symbol(KwFalse) || {
+		skip_typeid(cur);
+		cur.skip_block(Block::Brace)
+	}
+}
+
+fn parse_struct(
 	cur: &mut Cursor, bitfield: &BitField, offset: u16, value: &mut Value,
 	specified: &mut Value, target: &dyn Fn() -> String, ctx: Ctx,
 ) {
 	let start = cur.span_here();
 	cur.delim_list::<(), ()>(Block::Brace, |cur| {
+		let skip = cur.try_symbol(UnitComment);
 		let Some(field) = cur.ident() else { return None };
+		_ = cur.eat(Equal);
+		if skip {
+			skip_value(cur);
+			return Some(());
+		}
 		let Some(def) = bitfield.field_by_name(field.val) else {
 			cur.error(
 				format!("`{}` doesnt contain \"{field}\" field", target()),
@@ -108,14 +131,18 @@ fn parse_bitfield_struct(
 			return Some(());
 		};
 		let offset = offset + def.offset();
-		if get_bit_field(value, offset) {
+
+		if get_field(specified, offset) {
 			cur.error(format!("field \"{field}\" specified multiple times"), field.span);
+			skip_value(cur);
 		} else {
-			parse_bitfield_value(cur, offset, def.type_(), value, specified, ctx);
+			parse_value(cur, offset, def.type_(), value, specified, ctx);
 		}
 		Some(())
 	});
-	if bitfield.fields_iter().any(|f| !get_bit_field(specified, offset + f.offset())) {
+	if (bitfield.fields_iter())
+		.any(|f| f.name() != "_" && !get_field(specified, offset + f.offset()))
+	{
 		cur.error("not all fields are specified".into(), start.join(cur.prev().span));
 	}
 }
@@ -126,18 +153,20 @@ pub(super) fn parse_bitfield(
 	if !cur.test(BraceOpen) {
 		return expected(cur, &format!("`{}` value", target()), ctx.place);
 	}
-	let mut value = match (bitfield.target, bitfield.size()) {
-		(BitFieldTarget::Uint, 8) => Value::Uint(Uint::U8(0)),
-		(BitFieldTarget::Uint, 16) => Value::Uint(Uint::U16(0)),
-		(BitFieldTarget::Uint, 32) => Value::Uint(Uint::U32(0)),
-		(BitFieldTarget::Uint, 64) => Value::Uint(Uint::U64(0)),
-		(BitFieldTarget::Arr, n) => Value::Bytes(vec![0; n as usize / 8]),
-		(BitFieldTarget::Union, _) => {
+	let mut value = match bitfield.target {
+		BitFieldTarget::U8 => Value::Uint(Uint::U8(0)),
+		BitFieldTarget::U16 => Value::Uint(Uint::U16(0)),
+		BitFieldTarget::U32 => Value::Uint(Uint::U32(0)),
+		BitFieldTarget::U64 => Value::Uint(Uint::U64(0)),
+		BitFieldTarget::Arr => {
+			Value::Bytes(vec![0; (bitfield.size() as usize).div_ceil(8)])
+		}
+		BitFieldTarget::Union => {
 			return expected(cur, &format!("`{}` value", target()), ctx.place);
 		}
 		_ => unreachable!(),
 	};
 	let mut specified = value.clone();
-	parse_bitfield_struct(cur, bitfield, 0, &mut value, &mut specified, target, ctx);
+	parse_struct(cur, bitfield, 0, &mut value, &mut specified, target, ctx);
 	Ok(value)
 }

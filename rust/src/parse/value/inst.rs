@@ -111,11 +111,17 @@ pub(super) fn parse_str(cur: &mut StrCursor) -> Option<Inst> {
 
 pub(super) fn parse_inst(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 	if cur.test(BraceOpen) {
+		let start = cur.span_here();
 		let raw = parse_builtin(cur, &INST_RAW_TYPEID, ctx)?;
 		let mut raw = raw.into_struct().unwrap();
-		let inst = Inst {
-			secs: raw.take_field(FieldId(0)).unwrap().as_i64().unwrap_or(0),
-			nanos: raw.take_field(FieldId(1)).unwrap().as_u32().unwrap_or(0),
+		let secs = raw.take_field(FieldId(0)).unwrap().as_i64().unwrap_or(0);
+		let nanos = raw.take_field(FieldId(1)).unwrap().as_u32().unwrap_or(0);
+		let Some(inst) = Inst::new(secs, nanos) else {
+			let msg = format!(
+				"number `{nanos}` is out of range for `inst.nanos`, valid range is `0`..`999999999`"
+			);
+			cur.error(msg, start.join(cur.prev().span));
+			return Err(Error::InvalidValue);
 		};
 		Ok(Value::Inst(inst))
 	} else if let Some(str) = cur.try_str() {

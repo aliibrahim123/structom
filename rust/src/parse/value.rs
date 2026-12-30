@@ -136,7 +136,7 @@ fn parse_entry_typespec<'a>(
 	parse_typespec(cur, ctx.scope).map_or(
 		(Cow::Borrowed(typeid), false),
 		|(spec, span)| {
-			if !spec.is(typeid) {
+			if !typeid.is(&spec) {
 				let (exp, got) = (typeid.display(ctx.prov), spec.display(ctx.prov));
 				cur.error(format!("expected `{exp}`, got `{got}`"), span);
 				(Cow::Owned(spec), true)
@@ -165,7 +165,9 @@ fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Err
 		return Err(Error::UnexpectedToken);
 	}
 
-	if (ctx.place == Place::MapKey && cur.test_next(Equal, 1))
+	if ctx.place == Place::MapKey
+		&& cur.test_next(Equal, 1)
+		&& typeid.params()[0] == TypeId::STR
 		&& let Some(key) = cur.try_ident()
 	{
 		return Ok(Value::Str(key.val.into()));

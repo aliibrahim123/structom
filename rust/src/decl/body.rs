@@ -31,9 +31,13 @@ impl Field {
 	pub(crate) fn new_compact(name: CompactString, typeid: TypeId) -> Self {
 		Self {
 			id: FieldId(0),
+			type_: if name == "_" {
+				FieldType::Optional { default_value: None }
+			} else {
+				FieldType::Required
+			},
 			name,
 			typeid,
-			type_: FieldType::Required,
 			metadata: Metadata::new(),
 		}
 	}

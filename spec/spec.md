@@ -645,7 +645,7 @@ let far_type = "far" '<' T:type_spec '>';
 let far_value = value;
 ```
 
-`far` has no effect on the object notation.
+`far` has no effect on the object notation value.
 
 ### Binary encoding
 
@@ -1383,8 +1383,8 @@ The `dur` type represents a duration of time in microseconds.
 ```structom
 dur "1234.5678s"
 dur "20m 34s 567ms 800us"
-dur "20min 34sec 567milli 800micro 0nano"
-dur { secs = 1234, nanos = 567800000 }
+dur "20min 34sec 567milli 800micro"
+dur 567800
 ```
 
 ## `bint`
