@@ -1,6 +1,8 @@
 use core::num::NonZeroU16;
 use core::{iter::repeat_n, mem, num::NonZeroUsize, ops::ControlFlow::Continue};
 
+#[cfg(feature = "rich-unitfield")]
+use alloc_crate::prelude::v1::println;
 use alloc_crate::{
 	format,
 	string::{String, ToString},
@@ -115,8 +117,8 @@ fn parse_bitfield_field(
 		if let Some((val, _, _)) = cur.try_int(&"bitfield field size", 1, 64) {
 			(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
 		} else {
-			typespec::parse_typespec(cur, scope, false, &mut |cur, scope| {
-				Continue(directiveless_meta(cur, scope))
+			typespec::parse_typespec(cur, scope, false, &mut |cur, _| {
+				Continue(directiveless_meta(cur, cur.options.decl_annot.metadata()))
 			})
 			.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
 		};
@@ -164,7 +166,7 @@ fn resolve_bitfield(
 	cur.off = body_off.into();
 	let Some((bitfield, has_size, size)) = cur.delim(Block::Paren, |cur| {
 		let has_size = cur.test(Int);
-		let size = match cur.int(&"bitfield size", 0, u16::MAX as u64) {
+		let size = match cur.try_int(&"bitfield size", 0, u16::MAX as u64) {
 			Some((val, _, _)) => val as u16,
 			None => rich_notation(file, owner).caps.bitfield_size,
 		};
@@ -244,12 +246,12 @@ fn resolve_unitfield(
 	});
 	let Some(units) = units.into_list() else { return };
 	for mut def in units {
-		let def = def.as_struct_mut().unwrap();
+		let Some(def) = def.as_struct_mut() else { continue };
 		let Some(names) = def.take_field(FieldId(0)) else { continue };
 		let names = resolve_unit_names(&names, &unitfield, cur, span);
 		let Some(mult) = def.take_field(FieldId(1)) else { continue };
-		let min = def.take_field(FieldId(2)).filter(|value| value.is_none());
-		let max = def.take_field(FieldId(3)).filter(|value| value.is_none());
+		let min = def.take_field(FieldId(2)).filter(|value| !value.is_none());
+		let max = def.take_field(FieldId(3)).filter(|value| !value.is_none());
 		let unit = Unit::with_bounds(names, mult, min, max);
 		_ = unitfield.add(unit);
 	}

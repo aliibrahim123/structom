@@ -142,7 +142,7 @@ fn resolve_params<'a>(ty: &'a TypeId, params: &'a [TypeId]) -> (Cow<'a, TypeId>,
 		}
 		if let Some(new) = new_params {
 			let mut typeid = TypeId::with_params_unchecked(ty.ns(), ty.item(), new);
-			*typeid.metadata_mut() = typeid.metadata().clone();
+			*typeid.metadata_mut() = ty.metadata().clone();
 			(Cow::Owned(typeid), true)
 		} else {
 			(Cow::Borrowed(ty), false)
@@ -168,7 +168,7 @@ impl Display for TypeIdDisplay<'_> {
 				None => write!(f, "UNKNOWN_{:04x}", typeid.item().0)?,
 			}
 		} else {
-			write!(f, "UNKNOWN_{:04x}{:04x}", typeid.ns().0, typeid.item().0)?;
+			write!(f, "UNKNOWN_{:04x}_{:04x}", typeid.ns().0, typeid.item().0)?;
 		}
 		if !typeid.params().is_empty() {
 			f.write_char('<')?;

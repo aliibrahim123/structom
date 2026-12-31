@@ -51,7 +51,7 @@ macro_rules! bit_flag {
 		#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
 		pub struct $name($word);
 		impl $name {
-			const $NONE: Self = Self(0);
+			pub const $NONE: Self = Self(0);
 			const ALL: Self = Self($(Self::$flag.0)|*);
 			bit_flag!(@first $($vis $flag($get))*);
 		}

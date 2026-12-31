@@ -26,9 +26,14 @@ use crate::{
 use alloc_crate::{format, string::ToString, vec::Vec};
 use gramex::str::hex;
 
-fn parse_none(cur: &mut Cursor) -> Result<Value, Error> {
-	cur.try_symbol(KwNone);
-	Ok(Value::None)
+fn parse_none(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
+	if !cur.try_symbol(KwNone)
+		&& !(cur.test(Comma) || cur.test(BraceClose) || cur.test(BracketClose))
+	{
+		expected(cur, "`none` value", ctx.place)
+	} else {
+		Ok(Value::None)
+	}
 }
 fn parse_bool(cur: &mut Cursor, place: Place) -> Result<Value, Error> {
 	if cur.try_symbol(KwFalse) {
@@ -163,7 +168,7 @@ fn parse_bytes(cur: &mut Cursor, len: Option<u16>) -> Result<Value, Error> {
 fn parse_collection_item(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Option<Value> {
 	match parse_entry(cur, typeid, ctx) {
 		Ok(value) => Some(value),
-		Err(Error::InvalidValue | Error::MismatchType) => Some(Value::None),
+		Err(Error::InvalidValue | Error::MismatchType) => Some(Value::Error),
 		Err(_) => None,
 	}
 }
@@ -229,7 +234,7 @@ pub(super) fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			Some(StrTk) => parse_str(cur, ctx.place),
 			Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
 			Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
-			Some(KwNone) => parse_none(cur),
+			Some(KwNone) => parse_none(cur, ctx),
 			_ => expected(cur, "any value", ctx.place),
 		}
 	}
@@ -238,7 +243,7 @@ pub(crate) fn parse_builtin(
 	cur: &mut Cursor, typeid: &TypeId, ctx: Ctx,
 ) -> Result<Value, Error> {
 	match typeid.item() {
-		ItemId::NONE => parse_none(cur),
+		ItemId::NONE => parse_none(cur, ctx),
 		ItemId::BOOL => parse_bool(cur, ctx.place),
 		ItemId::ANY => parse_any(cur, ctx),
 		ItemId::FAR => parse_base(cur, typeid.params().get(0).unwrap_or(ANY), ctx),

@@ -5,7 +5,10 @@ use thin_vec::ThinVec;
 use crate::{
 	decl::{items::TypeId, provider::Void, rich::Metadata},
 	parse::{
-		Span, head::Scope, lex::token_cursor::*, lex::tokens::Block, value::parse_value,
+		Span,
+		head::Scope,
+		lex::{token_cursor::*, tokens::Block},
+		value::parse_value_item,
 	},
 };
 
@@ -94,9 +97,7 @@ pub(super) fn skip_metadata(cur: &mut Cursor) {
 		cur.skip_block(Block::Paren);
 	}
 }
-fn try_metadata(
-	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &Scope,
-) {
+fn try_metadata(cur: &mut Cursor, ctx: MetaContext, mut metadata: Option<&mut Metadata>) {
 	loop {
 		let start = cur.off;
 		let skip = cur.try_symbol(UnitComment);
@@ -115,16 +116,16 @@ fn try_metadata(
 			}
 		}
 		let Some(ident) = cur.ident() else { continue };
-		if skip || false {
+		if skip || metadata.is_none() {
 			cur.skip_block(Block::Paren);
 			continue;
 		}
 		let items: ThinVec<_> = cur
 			.try_delim_list(Block::Paren, |cur| {
-				Some(parse_value(cur, &TypeId::ANY, scope, &Void))
+				parse_value_item(cur, &TypeId::ANY, Scope::builtin(), &Void)
 			})
 			.unwrap_or_default();
-		_ = metadata.add(ident.val, items);
+		_ = metadata.as_mut().unwrap().add(ident.val, items);
 	}
 }
 pub(super) fn try_directive(
@@ -169,11 +170,11 @@ pub(super) fn try_directive(
 }
 
 pub(super) fn meta_loop(
-	cur: &mut Cursor, ctx: MetaContext, metadata: &mut Metadata, scope: &Scope,
+	cur: &mut Cursor, ctx: MetaContext, mut metadata: Option<&mut Metadata>,
 ) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
-		try_metadata(cur, ctx, metadata, scope);
+		try_metadata(cur, ctx, metadata.as_deref_mut());
 		if let Some(res) = try_directive(cur, ctx) {
 			return Some(res);
 		} else if cur.off == start {
@@ -182,10 +183,10 @@ pub(super) fn meta_loop(
 	}
 }
 
-pub(super) fn directiveless_meta(cur: &mut Cursor, scope: &Scope) -> Metadata {
+pub(super) fn directiveless_meta(cur: &mut Cursor, do_meta: bool) -> Metadata {
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
-		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
+		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata))
 	{
 		directive.invalid_place(cur, span, true);
 	}

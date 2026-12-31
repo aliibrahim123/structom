@@ -544,7 +544,7 @@ Their default value is `0.0`.
 ```gramex
 let dec_part = dec ('_'? dec)*;
 let float_expr = ('e' | 'E') sign? dec_part;
-let float_nb = sign? (dec_part? '.' dec_part | dec_part) float_expr?;
+let float_nb = sign? (dec_part? '.' dec_part float_expr? | dec_part);
 
 let float_type = "f16" | "f32" | "f64";
 let float_value = float_nb | sign? "inf" | "nan";
@@ -1381,8 +1381,8 @@ The `dur` type represents a duration of time in microseconds.
 #### Example
 
 ```structom
-dur "1234.5678s"
 dur "20m 34s 567ms 800us"
+dur "1234s 567ms 800us"
 dur "20min 34sec 567milli 800micro"
 dur 567800
 ```

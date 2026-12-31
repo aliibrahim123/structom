@@ -75,7 +75,10 @@ impl<'src> gramex::cursor::Cursor<'src> for Cursor<'src, '_> {
 }
 impl<'src> Cursor<'src, '_> {
 	pub(crate) fn prev(&self) -> Token {
-		self.tokens.0[self.off - 1]
+		match self.off.checked_sub(1) {
+			Some(off) => self.tokens.0[off],
+			None => Token { kind: TokenKind::Dummy, span: Span::EMPTY },
+		}
 	}
 	pub(crate) fn span_here(&self) -> Span {
 		self.peek().map_or(Span::EMPTY, |t| t.span)
@@ -235,7 +238,7 @@ impl<'src> Cursor<'src, '_> {
 	pub(crate) fn with_builtin_opts<T>(&mut self, fun: impl FnOnce(&mut Self) -> T) -> T {
 		let prev_opts = self.options.clone();
 		self.options.value_annot = ValueAnnot::NONE;
-		self.options.schema_strictness = SchemeStrictness::ALL;
+		self.options.schema_strictness = SchemeStrictness::STRICT;
 		let res = fun(self);
 		self.options = prev_opts;
 		res

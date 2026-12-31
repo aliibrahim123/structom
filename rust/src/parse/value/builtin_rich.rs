@@ -194,9 +194,10 @@ pub(super) fn parse_dur(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 
 			let item = private_file().item_by_id(DUR_RAW_TYPEID.item()).unwrap();
 			let unitfield = item.rich_notation().as_unitfield().unwrap();
-			cur.with_builtin_opts(|cur| {
+			let value = cur.with_builtin_opts(|cur| {
 				parse_unitfield(cur, unitfield, &|| "dur".into(), ctx)
-			})
+			})?;
+			Ok(Value::Dur(Dur(value.as_i64().unwrap())))
 		};
 		#[cfg(not(feature = "rich-dur"))]
 		return Ok(Value::Str(cur.str().unwrap().val.into()));

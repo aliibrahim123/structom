@@ -77,12 +77,13 @@ fn arg_directive(
 	}
 }
 pub(super) fn get_metadata_tag(
-	cur: &mut Cursor, kind: &str, scope: &Scope,
+	cur: &mut Cursor, kind: &str,
 ) -> (Metadata, Option<(u16, Span)>) {
 	let mut metadata = Metadata::new();
 	let mut tag = None;
+	let do_meta = cur.options.decl_annot.metadata();
 	while let Some((dir, span)) =
-		meta_loop(cur, MetaContext::Normal, &mut metadata, scope)
+		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata))
 	{
 		if dir == Directive::Tag {
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
@@ -118,13 +119,16 @@ fn post_rich_directive(
 }
 
 pub(super) fn collect_directives<'src>(
-	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &Scope,
+	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64,
 ) -> (Directives<'src>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
 	let mut rich_marker = false;
 	let mut meta_ctx = MetaContext::Normal;
-	while let Some((directive, span)) = meta_loop(cur, meta_ctx, &mut metadata, scope) {
+	let do_meta = cur.options.decl_annot.metadata();
+	while let Some((directive, span)) =
+		meta_loop(cur, meta_ctx, do_meta.then_some(&mut metadata))
+	{
 		use Directive::*;
 		match directive {
 			Tag => {

@@ -4,7 +4,7 @@ use core::{
 	ops::{Deref, DerefMut},
 };
 
-use alloc_crate::boxed::Box;
+use alloc_crate::{boxed::Box, vec::Vec};
 
 #[cfg(feature = "parse")]
 use crate::parse::Span;
@@ -17,34 +17,46 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Copy)]
-pub struct NotFound;
+pub struct UndefinedField;
 
 #[derive(Debug, Clone, PartialEq, Default, Eq, Hash)]
 pub struct Struct(Box<[Value]>);
 impl Struct {
-	pub fn new(field_count: u16) -> Self {
-		Self(alloc_crate::vec![Value::None; field_count as usize].into_boxed_slice())
+	pub fn new(field_count: usize) -> Self {
+		Self(alloc_crate::vec![Value::Error; field_count].into_boxed_slice())
 	}
 	pub fn for_(fields: &Fields) -> Self {
-		Self::new(fields.count() as u16)
+		Self(
+			(fields.iter())
+				.map(|field| if field.is_optional() { Value::None } else { Value::Error })
+				.collect(),
+		)
 	}
-	pub fn len(&self) -> u16 {
-		self.0.len() as u16
+	pub fn len(&self) -> usize {
+		self.0.len()
 	}
 	pub fn is_empty(&self) -> bool {
 		self.0.is_empty()
 	}
+	pub fn has_field(&self, id: FieldId) -> bool {
+		self.0.get(id.value() as usize).is_some_and(|val| !val.is_error())
+	}
 	pub fn field(&self, id: FieldId) -> Option<&Value> {
-		self.0.get(id.value() as usize)
+		self.0.get(id.value() as usize).filter(|val| !val.is_error())
 	}
 	pub fn field_mut(&mut self, id: FieldId) -> Option<&mut Value> {
-		self.0.get_mut(id.value() as usize)
+		self.0.get_mut(id.value() as usize).filter(|val| !val.is_error())
 	}
-	pub fn set_field(&mut self, id: FieldId, value: Value) -> Result<Value, NotFound> {
-		self.field_mut(id).map(|orig| core::mem::replace(orig, value)).ok_or(NotFound)
+	pub fn set_field(
+		&mut self, id: FieldId, value: Value,
+	) -> Result<Value, UndefinedField> {
+		self.0
+			.get_mut(id.0 as usize)
+			.map(|orig| core::mem::replace(orig, value))
+			.ok_or(UndefinedField)
 	}
 	pub fn take_field(&mut self, id: FieldId) -> Option<Value> {
-		self.0.get_mut(id.value() as usize).map(core::mem::take)
+		self.field_mut(id).map(|val| core::mem::replace(val, Value::Error))
 	}
 	pub fn fields(&self) -> &[Value] {
 		&self.0

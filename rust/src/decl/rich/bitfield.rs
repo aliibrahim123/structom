@@ -65,7 +65,7 @@ impl BitField {
 		&mut self, name: CompactString, type_: BitFieldType, prov: &dyn DeclProv,
 	) -> Result<FieldId, AssignError> {
 		check_ident(&name).map_err(|_| AssignError::InvalidName)?;
-		if self.fields.iter().any(|field| field.name == name) {
+		if name != "_" && self.fields.iter().any(|field| field.name == name) {
 			return Err(AssignError::DuplicateName);
 		}
 
@@ -136,7 +136,11 @@ pub(super) fn set_bitfield_caps(target: RichTarget, caps: &mut RichCapabilities)
 			if union.variants().iter().all(|var| var.body().is_none()) =>
 		{
 			caps.bitfield_target = BitFieldTarget::Union;
-			caps.bitfield_size = union.largest_variant.bit_width() as u16;
+			caps.bitfield_size = if union.variants().len() == 0 {
+				0
+			} else {
+				(union.largest_variant.bit_width() as u16).min(1)
+			};
 		}
 		_ => {}
 	}

@@ -180,10 +180,15 @@ impl RichNotation {
 		if self.caps.bitfield_target == BitFieldTarget::None {
 			return Err((bitfield, NotationError::Disallowed));
 		}
-		if bitfield.size > self.caps.bitfield_size
-			|| !bitfield.fields().is_empty()
-				&& self.caps.bitfield_target == BitFieldTarget::Union
+		if !bitfield.fields().is_empty()
+			&& self.caps.bitfield_target == BitFieldTarget::Union
 		{
+			return Err((bitfield, NotationError::Invalid));
+		}
+		if match self.caps.bitfield_target {
+			BitFieldTarget::Union => bitfield.size < self.caps.bitfield_size,
+			_ => bitfield.size > self.caps.bitfield_size,
+		} {
 			return Err((bitfield, NotationError::Invalid));
 		}
 		if matches!(self.form.as_deref(), Some(Form::BitField(_))) {

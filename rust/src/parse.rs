@@ -37,8 +37,12 @@ pub use {
 bit_flag!(ValueAnnot(u8){ NONE, pub METADATA(metadata), pub TYPEID(typeid), pub SPAN(span) });
 bit_flag!(DeclAnnot(u8){ NONE, pub METADATA(metadata), pub SPAN(span) });
 bit_flag!(SchemeStrictness(u8){
-	LOSS, pub UNDEFINED_FIELDS(undefined_fields), pub AUTO_IDS(auto_ids), pub AUTO_TAG_TYPE(auto_tag_type)
+	STRICT, pub UNDEFINED_FIELDS(undefined_fields), pub AUTO_IDS(auto_ids), pub AUTO_TAG_TYPE(auto_tag_type)
 });
+impl SchemeStrictness {
+	pub const LOSS: Self =
+		Self(Self::UNDEFINED_FIELDS.0 | Self::AUTO_IDS.0 | Self::AUTO_TAG_TYPE.0);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseOptions {
@@ -68,7 +72,14 @@ impl Default for ParseOptions {
 }
 
 fn parse_logic<T>(
-	src: &str, path: &str, options: ParseOptions, prov: &dyn DeclProv, mut value: T,
+	(src, path, options, do_meta, prov, mut value): (
+		&str,
+		&str,
+		ParseOptions,
+		bool,
+		&dyn DeclProv,
+		T,
+	),
 	parse: impl for<'src> Fn(&mut T, Metadata, &mut Cursor<'src, '_>, &mut Scope<'src>),
 ) -> ParseResult<T> {
 	let src = Source::new(src, path);
@@ -79,7 +90,7 @@ fn parse_logic<T>(
 	};
 	let mut cur = Cursor::new(&tokens, &src, options, &mut errors);
 	let mut scope = Scope::new(cur.options.base_profile);
-	let Ok(metadata) = resolve_head(&mut cur, &mut scope, prov) else {
+	let Ok(metadata) = resolve_head(&mut cur, do_meta, &mut scope, prov) else {
 		return ParseResult::new(value, errors);
 	};
 	parse(&mut value, metadata, &mut cur, &mut scope);
@@ -90,10 +101,11 @@ fn parse_logic<T>(
 }
 
 async fn parse_logic_async<T>(
-	(src, path, options, prov, mut value): (
+	(src, path, options, do_meta, prov, mut value): (
 		&str,
 		&str,
 		ParseOptions,
+		bool,
 		&(dyn DeclProv + Sync),
 		T,
 	),
@@ -107,7 +119,8 @@ async fn parse_logic_async<T>(
 	};
 	let mut cur = Cursor::new(&tokens, &src, options, &mut errors);
 	let mut scope = Scope::default();
-	let Ok(metadata) = resolve_head_async(&mut cur, &mut scope, prov).await else {
+	let Ok(metadata) = resolve_head_async(&mut cur, do_meta, &mut scope, prov).await
+	else {
 		return ParseResult::new(value, errors);
 	};
 	parse(&mut value, metadata, &mut cur, &mut scope);
@@ -121,16 +134,20 @@ pub fn parse_decl_file(
 	src: &str, path: &str, options: ParseOptions, prov: &dyn DeclProv,
 ) -> ParseResult<DeclFileBuilder> {
 	let file = DeclFileBuilder::new(path);
-	parse_logic(src, path, options, prov, file, |file, metadata, cur, scope| {
-		*file.metadata_mut() = metadata;
-		parse_decl(cur, true, file, scope, prov);
-	})
+	let do_meta = options.decl_annot.metadata();
+	parse_logic(
+		(src, path, options, do_meta, prov, file),
+		|file, metadata, cur, scope| {
+			*file.metadata_mut() = metadata;
+			parse_decl(cur, true, file, scope, prov);
+		},
+	)
 }
 pub fn parse_value(
 	src: &str, typeid: &TypeId, options: ParseOptions, prov: &dyn DeclProv,
 ) -> ParseResult<Value> {
 	let value = Value::None;
-	parse_logic(src, "<value>", options, prov, value, |value, _, cur, scope| {
+	parse_logic((src, "<value>", options, false, prov, value), |value, _, cur, scope| {
 		*value = value::parse_value(cur, typeid, scope, prov);
 	})
 }
@@ -138,21 +155,26 @@ pub fn parse_value_file(
 	src: &str, path: &str, options: ParseOptions, prov: &dyn DeclProv,
 ) -> ParseResult<(Value, DeclFileBuilder)> {
 	let res = (Value::None, DeclFileBuilder::new(path));
-	parse_logic(src, path, options, prov, res, |(value, file), metadata, cur, scope| {
-		*file.metadata_mut() = metadata;
-		parse_decl(cur, true, file, scope, prov);
-		*value = value::parse_value(cur, &TypeId::ANY, scope, prov);
-	})
+	let do_meta = options.decl_annot.metadata();
+	parse_logic(
+		(src, path, options, do_meta, prov, res),
+		|(value, file), metadata, cur, scope| {
+			*file.metadata_mut() = metadata;
+			parse_decl(cur, false, file, scope, prov);
+			*value = value::parse_value(cur, &TypeId::ANY, scope, prov);
+		},
+	)
 }
 
 pub mod async_ {
 	use super::*;
-	pub async fn parse_decl_file_async(
+	pub async fn parse_decl_file(
 		src: &str, path: &str, options: ParseOptions, prov: &(dyn DeclProv + Sync),
 	) -> ParseResult<DeclFileBuilder> {
 		let file = DeclFileBuilder::new(path);
+		let do_meta = options.decl_annot.metadata();
 		parse_logic_async(
-			(src, path, options, prov, file),
+			(src, path, options, do_meta, prov, file),
 			|file, metadata, cur, scope| {
 				*file.metadata_mut() = metadata;
 				parse_decl(cur, true, file, scope, prov);
@@ -165,7 +187,7 @@ pub mod async_ {
 	) -> ParseResult<Value> {
 		let value = Value::None;
 		parse_logic_async(
-			(src, "<value>", options, prov, value),
+			(src, "<value>", options, false, prov, value),
 			|value, _, cur, scope| {
 				*value = value::parse_value(cur, typeid, scope, prov);
 			},
@@ -176,11 +198,12 @@ pub mod async_ {
 		src: &str, path: &str, options: ParseOptions, prov: &(dyn DeclProv + Sync),
 	) -> ParseResult<(Value, DeclFileBuilder)> {
 		let res = (Value::None, DeclFileBuilder::new(path));
+		let do_meta = options.decl_annot.metadata();
 		parse_logic_async(
-			(src, path, options, prov, res),
+			(src, path, options, do_meta, prov, res),
 			|(value, file), metadata, cur, scope| {
 				*file.metadata_mut() = metadata;
-				parse_decl(cur, true, file, scope, prov);
+				parse_decl(cur, false, file, scope, prov);
 				*value = value::parse_value(cur, &TypeId::ANY, scope, prov);
 			},
 		)

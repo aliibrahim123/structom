@@ -21,7 +21,7 @@ mod nb;
 mod rich;
 
 pub use crate::value::{
-	compound::{Annotated, NotFound, Struct, Variant},
+	compound::{Annotated, Struct, UndefinedField, Variant},
 	map::Map,
 	nb::{Float, Int, Uint},
 	rich::{Bint, Color, Dec, Dur, Inst, Uuid},
@@ -38,6 +38,7 @@ pub enum ConvError {
 pub enum Value {
 	#[default]
 	None,
+
 	Bool(bool),
 	Uint(Uint),
 	Int(Int),
@@ -59,6 +60,7 @@ pub enum Value {
 	Struct(Struct),
 	Variant(Variant),
 	Annotated(Annotated),
+	Error,
 }
 impl Value {
 	pub fn bytes(bytes: impl IntoIterator<Item = u8>) -> Self {
@@ -125,7 +127,7 @@ impl Value {
 			Self::Uuid(_) => TypeId::UUID,
 			Self::Color(_) => TypeId::COLOR,
 
-			Self::Struct(_) | Self::Variant(_) => return None,
+			Self::Struct(_) | Self::Variant(_) | Self::Error => return None,
 			Self::Annotated(annotated) => annotated.typeid().clone(),
 		})
 	}
@@ -253,6 +255,7 @@ value_is![
 	is_struct(Struct(_)),
 	is_variant(Variant(_)),
 	is_annotated(Annotated(_)),
+	is_error(Error),
 ];
 value_as_int![
 	as_u8(u8),

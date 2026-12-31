@@ -5,7 +5,10 @@ use core::{
 
 use alloc_crate::boxed::Box;
 
-use crate::{utils::Hasher, value::Value};
+use crate::{
+	utils::{Hasher, OnceBox},
+	value::Value,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Map(Box<MapRep>);
@@ -80,9 +83,7 @@ impl Hash for Map {
 	fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
 		#[cfg(all(feature = "hardened", feature = "std"))]
 		let build = {
-			static S: alloc_crate::sync::OnceLock<
-				foldhash::quality::SeedableRandomState,
-			> = alloc_crate::sync::OnceLock::new();
+			static S: OnceBox<foldhash::quality::SeedableRandomState> = OnceBox::new();
 			S.get_or_init(foldhash::quality::SeedableRandomState::random)
 		};
 		#[cfg(not(all(feature = "hardened", feature = "std")))]

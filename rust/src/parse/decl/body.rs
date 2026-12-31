@@ -51,7 +51,7 @@ fn parse_field(
 	cur: &mut Cursor, fields: &mut Fields, parent: Option<&Ident>,
 	fields_defaults: &mut Vec<FieldDefault>, ctx: &mut Context,
 ) -> Option<()> {
-	let (metadata, id) = get_metadata_tag(cur, "field id", ctx.scope);
+	let (metadata, id) = get_metadata_tag(cur, "field id");
 
 	let skip = cur.try_symbol(UnitComment);
 
@@ -167,7 +167,7 @@ fn parse_variant(
 	ctx: &mut Context,
 ) -> Option<()> {
 	let (Directives { tag, fixed, tree, rich, default, post_rich }, metadata) =
-		collect_directives(cur, "variant tag", u32::MAX as u64, ctx.scope);
+		collect_directives(cur, "variant tag", u32::MAX as u64);
 
 	let skip = cur.try_symbol(UnitComment);
 

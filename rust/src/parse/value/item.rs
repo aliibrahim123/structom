@@ -31,7 +31,7 @@ fn add_field(
 	cur: &mut Cursor, struct_: &mut Struct, field: &Field, value: Value, span: Span,
 	spec_required: &mut usize,
 ) {
-	if !struct_.field(field.id()).unwrap().is_none() {
+	if struct_.has_field(field.id()) {
 		cur.error(format!("field \"{}\" specified multiple times", field.name()), span);
 	} else {
 		*spec_required += if field.is_optional() { 0 } else { 1 };
@@ -46,7 +46,7 @@ pub(super) fn parse_fields(
 		let exp = format!("`{}` value", target());
 		return expected(cur, &exp, ctx.place);
 	}
-	let mut struct_ = Struct::for_(fields);
+	let mut struct_ = Struct::new(fields.count());
 	let mut spec_required = 0;
 	let start = cur.span_here();
 
@@ -70,9 +70,10 @@ pub(super) fn parse_fields(
 		_ = cur.eat(Equal);
 		let place = if field.is_optional() { Place::Optional } else { Place::Normal };
 		let typeid = field.typeid().resolve_params(typeid.params());
-		if let Ok(value) = parse_entry(cur, &typeid, Ctx { place, ..ctx }) {
-			add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
-		}
+		let value =
+			parse_entry(cur, &typeid, Ctx { place, ..ctx }).unwrap_or(Value::Error);
+		add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
+
 		Some(())
 	});
 
@@ -82,9 +83,10 @@ pub(super) fn parse_fields(
 		let start = cur.span_here();
 		let params = children.typeid().params();
 		let typeid = params[0].resolve_params(typeid.params());
-		let list = parse_list(cur, &typeid, params.get(1).map(|t| t.item().0), ctx);
+		let list = parse_list(cur, &typeid, params.get(1).map(|t| t.item().0), ctx)
+			.unwrap_or(Value::Error);
 		let span = start.join(cur.prev().span);
-		add_field(cur, &mut struct_, children, list.unwrap(), span, &mut spec_required);
+		add_field(cur, &mut struct_, children, list, span, &mut spec_required);
 	}
 
 	if fields.required() != spec_required {

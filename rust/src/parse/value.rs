@@ -37,13 +37,22 @@ pub(crate) fn parse_value(
 	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, prov: &dyn DeclProv,
 ) -> Value {
 	parse_entry(cur, typeid, Ctx { scope, prov, place: Place::Normal })
-		.unwrap_or_default()
+		.unwrap_or(Value::Error)
 }
 pub(crate) fn parse_value_local(
 	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, file: &DeclFileBuilder,
 	prov: &dyn DeclProv,
 ) -> Value {
 	parse_value(cur, typeid, scope, &LocalScope::new_build(file, prov))
+}
+pub(crate) fn parse_value_item(
+	cur: &mut Cursor, typeid: &TypeId, scope: &Scope, prov: &dyn DeclProv,
+) -> Option<Value> {
+	match parse_entry(cur, typeid, Ctx { scope, prov, place: Place::CompoundItem }) {
+		Ok(value) => Some(value),
+		Err(Error::InvalidValue | Error::MismatchType) => Some(Value::Error),
+		Err(_) => None,
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -149,7 +158,7 @@ fn parse_entry_typespec<'a>(
 
 fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
 	let annot = cur.options.value_annot;
-	let metadata = directiveless_meta(cur, ctx.scope);
+	let metadata = directiveless_meta(cur, annot.metadata());
 	let start = cur.span_here();
 	if cur.test(UnitComment) {
 		if matches!(ctx.place, Place::CompoundItem | Place::MapKey) {

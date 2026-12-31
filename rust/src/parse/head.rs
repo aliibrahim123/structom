@@ -23,7 +23,7 @@ use crate::{
 		value::parse_value,
 	},
 	profile::{Bin, Decl, Profile, Rich},
-	utils::HashMap,
+	utils::{HashMap, OnceBox},
 	value::Value,
 };
 
@@ -193,15 +193,19 @@ impl Scope<'_> {
 	pub(crate) fn new(profile: Profile) -> Self {
 		Self { profile, ..Default::default() }
 	}
+	pub(crate) fn builtin() -> &'static Self {
+		static SCOPE: OnceBox<Scope> = OnceBox::new();
+		SCOPE.get_or_init(|| Self::default())
+	}
 }
 
 fn parse_head<'src>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>,
+	cur: &mut Cursor<'src, '_>, do_meta: bool, scope: &mut Scope<'src>,
 ) -> Result<(Metadata, Vec<Import<'src>>), ()> {
 	let mut imports = Vec::new();
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
-		meta_loop(cur, MetaContext::Root, &mut metadata, scope)
+		meta_loop(cur, MetaContext::Root, do_meta.then_some(&mut metadata))
 	{
 		match directive {
 			Directive::Import => {
@@ -314,9 +318,10 @@ fn add_import<'src>(
 }
 
 pub(crate) fn resolve_head<'src>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &dyn DeclProv,
+	cur: &mut Cursor<'src, '_>, do_meta: bool, scope: &mut Scope<'src>,
+	prov: &dyn DeclProv,
 ) -> Result<Metadata, ()> {
-	let (metadata, imports) = parse_head(cur, scope)?;
+	let (metadata, imports) = parse_head(cur, do_meta, scope)?;
 	for import in imports {
 		match prov.import_file(&import.path.val, import.meta.as_ref()) {
 			ImportResult::Ok(file) => add_import(Ok(file), &import, scope, cur),
@@ -331,9 +336,10 @@ pub(crate) fn resolve_head<'src>(
 }
 
 pub(crate) async fn resolve_head_async<'src>(
-	cur: &mut Cursor<'src, '_>, scope: &mut Scope<'src>, prov: &(dyn DeclProv + Sync),
+	cur: &mut Cursor<'src, '_>, do_meta: bool, scope: &mut Scope<'src>,
+	prov: &(dyn DeclProv + Sync),
 ) -> Result<Metadata, ()> {
-	let (metadata, imports) = parse_head(cur, scope)?;
+	let (metadata, imports) = parse_head(cur, do_meta, scope)?;
 	for import in imports {
 		match prov.import_file(&import.path.val, import.meta.as_ref()) {
 			ImportResult::Ok(file) => add_import(Ok(file), &import, scope, cur),

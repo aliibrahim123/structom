@@ -80,7 +80,7 @@ pub struct UnassignedSpace;
 pub struct Fields {
 	is_fixed: bool,
 	tree_children: Option<FieldId>,
-	required: u16,
+	required: u32,
 	pub(crate) fields: ItemStore<Field, { u16::MAX as u32 }, false>,
 }
 impl Default for Fields {
