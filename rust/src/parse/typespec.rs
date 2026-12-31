@@ -27,8 +27,16 @@ macro_rules! head_type {
 
 fn parse_arr_typespec(cur: &mut Cursor, scope: &Scope, head: head_type!()) -> TypeId {
 	let typeid = cur.delim(Block::Angle, |cur| {
+		while cur.try_symbol(UnitComment) {
+			skip_typespec(cur);
+			cur.try_symbol(Comma);
+		}
 		let (item, _) = parse_typespec(cur, scope, false, head)?;
 		cur.eat(Comma).ok()?;
+		while cur.try_symbol(UnitComment) {
+			cur.try_symbol(Int);
+			cur.try_symbol(Comma);
+		}
 		let nb = cur.int(&"`arr` length", 1, u16::MAX as u64)?.0;
 		Some(TypeId::arr(item, NonZeroU16::new(nb as u16).unwrap()))
 	});
@@ -95,7 +103,7 @@ fn resolve_prim_dot_sec(
 		return Break(TypeId::ANY);
 	}
 }
-pub(super) fn skip_typeid(cur: &mut Cursor) -> bool {
+pub(super) fn skip_typespec(cur: &mut Cursor) -> bool {
 	skip_metadata(cur);
 	let mut skiped = cur.try_symbol(KwNone);
 	if !skiped && cur.try_ident().is_some() {
@@ -111,8 +119,8 @@ fn parse_typepec_generic(
 	let mut list: ThinVec<_> = cur
 		.try_delim_list(Block::Angle, |cur| {
 			if cur.try_symbol(UnitComment) {
-				skip_typeid(cur);
-				Some(TypeId::ANY)
+				skip_typespec(cur);
+				None
 			} else {
 				parse_typespec(cur, scope, false, head).map(|(typeid, _)| typeid)
 			}

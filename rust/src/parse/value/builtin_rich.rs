@@ -53,10 +53,10 @@ pub(super) fn parse_color(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			cur.with_builtin_opts(|cur| parse_builtin(cur, &COLOR_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
 		let color = Color {
-			r: raw.take_field(FieldId(0)).unwrap().as_u8().unwrap_or(0),
-			g: raw.take_field(FieldId(1)).unwrap().as_u8().unwrap_or(0),
-			b: raw.take_field(FieldId(2)).unwrap().as_u8().unwrap_or(0),
-			a: raw.take_field(FieldId(3)).unwrap().as_u8().unwrap_or(0),
+			r: raw.take_field(FieldId(0)).map(|v| v.as_u8()).flatten().unwrap_or(0),
+			g: raw.take_field(FieldId(1)).map(|v| v.as_u8()).flatten().unwrap_or(0),
+			b: raw.take_field(FieldId(2)).map(|v| v.as_u8()).flatten().unwrap_or(0),
+			a: raw.take_field(FieldId(3)).map(|v| v.as_u8()).flatten().unwrap_or(0),
 		};
 		Ok(Value::Color(color))
 	} else if let Some(str) = cur.try_str() {
@@ -126,8 +126,9 @@ pub(super) fn parse_dec(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			cur.with_builtin_opts(|cur| parse_builtin(cur, &DEC_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
 		let mut value = Dec {
-			exp: raw.take_field(FieldId(0)).unwrap().as_i32().unwrap_or(0),
-			mant: raw.take_field(FieldId(1)).unwrap().into_bint().unwrap_or_default(),
+			exp: raw.take_field(FieldId(0)).map(|v| v.as_i32()).flatten().unwrap_or(0),
+			mant: (raw.take_field(FieldId(1)).map(|v| v.into_bint()).flatten())
+				.unwrap_or_default(),
 		};
 		#[cfg(feature = "rich-dec")]
 		{

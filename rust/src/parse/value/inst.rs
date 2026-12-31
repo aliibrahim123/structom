@@ -115,8 +115,8 @@ pub(super) fn parse_inst(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 		let raw =
 			cur.with_builtin_opts(|cur| parse_builtin(cur, &INST_RAW_TYPEID, ctx))?;
 		let mut raw = raw.into_struct().unwrap();
-		let secs = raw.take_field(FieldId(0)).unwrap().as_i64().unwrap_or(0);
-		let nanos = raw.take_field(FieldId(1)).unwrap().as_u32().unwrap_or(0);
+		let secs = raw.take_field(FieldId(0)).map(|v| v.as_i64()).flatten().unwrap_or(0);
+		let nanos = raw.take_field(FieldId(1)).map(|v| v.as_u32()).flatten().unwrap_or(0);
 		let Some(inst) = Inst::new(secs, nanos) else {
 			let msg = format!(
 				"number `{nanos}` is out of range for `inst.nanos`, valid range is `0`..`999999999`"

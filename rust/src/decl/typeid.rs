@@ -157,7 +157,9 @@ pub struct TypeIdDisplay<'a> {
 impl Display for TypeIdDisplay<'_> {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		let Self { typeid, provider } = self;
-		if typeid.is_builtin() {
+		if let Some((item, len)) = typeid.arr_param() {
+			return write!(f, "arr<{}, {len}>", item.display(*provider));
+		} else if typeid.is_builtin() {
 			f.write_str(&builtin_name(typeid.item()))?;
 		} else if typeid.ns() == DeclNs::GENERIC_PARAMS {
 			write!(f, "GENERIC_PARAM_{:04x}", typeid.item().0)?;

@@ -12,14 +12,14 @@ use crate::{
 			token_cursor::*,
 			tokens::{Block, Span},
 		},
-		meta::skip_metadata,
+		meta::{directiveless_meta, skip_meta, skip_metadata},
 		value::{
 			Ctx, Error, Place,
 			builtin::{parse_any, parse_list},
 			expected, parse_base, parse_entry, skip_value, unresolved_type,
 		},
 	},
-	value::{Struct, Value},
+	value::{Annotated, Struct, Value},
 };
 use alloc_crate::{
 	format,
@@ -51,6 +51,8 @@ pub(super) fn parse_fields(
 	let start = cur.span_here();
 
 	cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
+		let annot = cur.options.value_annot;
+		let metadata = directiveless_meta(cur, annot.metadata());
 		if cur.try_symbol(UnitComment) {
 			cur.try_ident();
 			cur.try_symbol(Equal);
@@ -72,6 +74,16 @@ pub(super) fn parse_fields(
 		let typeid = field.typeid().resolve_params(typeid.params());
 		let value =
 			parse_entry(cur, &typeid, Ctx { place, ..ctx }).unwrap_or(Value::Error);
+		let value = match (annot.metadata(), value) {
+			(false, value) => value,
+			(true, Value::Annotated(mut value)) => {
+				*value.metadata_mut() = metadata;
+				Value::Annotated(value)
+			}
+			(true, value) => Value::Annotated(
+				Annotated::new(TypeId::ANY, value).with_metadata(metadata),
+			),
+		};
 		add_field(cur, &mut struct_, field, value, name.span, &mut spec_required);
 
 		Some(())
@@ -93,7 +105,7 @@ pub(super) fn parse_fields(
 		let mut msg = String::from("not all required fields are specified, missing ");
 		let mut is_first = true;
 		for field in fields.iter() {
-			if field.is_optional() || !struct_.field(field.id()).is_none() {
+			if field.is_optional() || struct_.field(field.id()).is_some() {
 				continue;
 			}
 			if !is_first {
@@ -103,6 +115,12 @@ pub(super) fn parse_fields(
 			is_first = false;
 		}
 		cur.error(msg, start.join(cur.prev().span));
+	}
+
+	for field in fields.iter().filter(|field| field.is_optional()) {
+		if !struct_.has_field(field.id()) {
+			struct_.set_field(field.id(), Value::None).unwrap();
+		}
 	}
 
 	Ok(Value::Struct(struct_))

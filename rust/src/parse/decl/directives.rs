@@ -1,7 +1,6 @@
 use core::num::NonZeroUsize;
 use core::ops::BitOrAssign;
 
-use crate::parse::head::Scope;
 use crate::{
 	decl::rich::Metadata,
 	parse::{

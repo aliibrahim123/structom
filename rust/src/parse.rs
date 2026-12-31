@@ -15,6 +15,7 @@ use crate::{
 	decl::{
 		DeclProv,
 		items::{DeclFileBuilder, TypeId},
+		provider::LocalScope,
 		rich::Metadata,
 	},
 	parse::{
@@ -161,7 +162,8 @@ pub fn parse_value_file(
 		|(value, file), metadata, cur, scope| {
 			*file.metadata_mut() = metadata;
 			parse_decl(cur, false, file, scope, prov);
-			*value = value::parse_value(cur, &TypeId::ANY, scope, prov);
+			let prov = LocalScope::new_build(file, prov);
+			*value = value::parse_value(cur, &TypeId::ANY, scope, &prov);
 		},
 	)
 }
@@ -204,7 +206,8 @@ pub mod async_ {
 			|(value, file), metadata, cur, scope| {
 				*file.metadata_mut() = metadata;
 				parse_decl(cur, false, file, scope, prov);
-				*value = value::parse_value(cur, &TypeId::ANY, scope, prov);
+				let prov = LocalScope::new_build(file, prov);
+				*value = value::parse_value(cur, &TypeId::ANY, scope, &prov);
 			},
 		)
 		.await

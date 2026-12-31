@@ -10,7 +10,7 @@ use crate::{
 			str_cursor::StrCursor,
 			token_cursor::Cursor,
 			tokenize::parse_digits,
-			tokens::{IntBase, Sign, Source, Token, TokenKind},
+			tokens::{IntBase, Sign, Token, TokenKind},
 		},
 	},
 	utils::StrExt,

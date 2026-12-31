@@ -102,10 +102,11 @@ impl<'src> StrCursor<'src, '_> {
 		self.try_eat(char).is_some()
 	}
 	pub(crate) fn test_next(&self, offset: isize, matcher: impl Matcher<str>) -> bool {
-		if self.off as isize + offset < 0 {
+		let off = self.off as isize + offset;
+		if off < 0 || !self.slice.is_char_boundary(off as usize) {
 			return false;
 		}
-		matcher.test(self.slice, &mut ((self.off as isize + offset) as usize))
+		matcher.test(self.slice, &mut (off as usize))
 	}
 	pub(crate) fn skip_ws(&mut self) {
 		while matches!(self.peek(), Some(' ' | '\n' | '\t' | '\r')) {

@@ -38,7 +38,7 @@ pub(super) fn report_fielded_directives(
 }
 
 fn skip_typeid(cur: &mut Cursor) -> TypeId {
-	if !typespec::skip_typeid(cur)
+	if !typespec::skip_typespec(cur)
 		&& let Continue(kind) = parse_item_kw(cur)
 	{
 		cur.try_ident();

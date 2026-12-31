@@ -27,7 +27,7 @@ use alloc_crate::{format, string::ToString, vec::Vec};
 use gramex::str::hex;
 
 fn parse_none(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
-	if !cur.try_symbol(KwNone)
+	if (!cur.is_end() && !cur.try_symbol(KwNone))
 		&& !(cur.test(Comma) || cur.test(BraceClose) || cur.test(BracketClose))
 	{
 		expected(cur, "`none` value", ctx.place)
@@ -178,7 +178,10 @@ pub(super) fn parse_list(
 	if cur.test(Bytes) && item_id.is(&TypeId::U8) {
 		return parse_bytes(cur, len);
 	} else if !cur.test(BracketOpen) {
-		let exp = format!("`list<{}>` value", item_id.display(ctx.prov));
+		let exp = match len {
+			Some(len) => format!("`arr<{}, {len}>` value", item_id.display(ctx.prov)),
+			None => format!("`list<{}>` value", item_id.display(ctx.prov)),
+		};
 		return expected(cur, &exp, ctx.place);
 	}
 

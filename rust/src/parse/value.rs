@@ -1,5 +1,5 @@
 use crate::parse::ValueAnnot;
-use crate::parse::typespec::{skip_typeid, try_parse_typespec};
+use crate::parse::typespec::{skip_typespec, try_parse_typespec};
 use crate::parse::value::builtin::parse_builtin;
 use crate::parse::value::item::parse_item;
 use crate::value::Annotated;
@@ -90,7 +90,7 @@ fn parse_typespec<'a>(cur: &mut Cursor, scope: &Scope) -> Option<(TypeId, Span)>
 const ANY: &TypeId = &TypeId::ANY;
 
 fn skip_value(cur: &mut Cursor) -> Result<Value, Error> {
-	while skip_typeid(cur) || cur.try_symbol(Dot) && cur.try_ident().is_some() {}
+	while skip_typespec(cur) || cur.try_symbol(Dot) && cur.try_ident().is_some() {}
 	if let Some(Int | Float | StrTk | KwFalse | KwTrue | KwNone | Bytes) =
 		cur.peek().map(|token| token.kind.tag())
 	{

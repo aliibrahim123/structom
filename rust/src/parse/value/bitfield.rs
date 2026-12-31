@@ -11,7 +11,7 @@ use crate::{
 	},
 	parse::{
 		lex::{token_cursor::*, tokens::Block},
-		typespec::skip_typeid,
+		typespec::skip_typespec,
 		value::{Ctx, Error, expected, parse_entry_typespec},
 	},
 	value::{Uint, Value},
@@ -106,7 +106,7 @@ fn parse_value(
 
 fn skip_value(cur: &mut Cursor) -> bool {
 	cur.try_symbol(Int) || cur.try_symbol(KwTrue) || cur.try_symbol(KwFalse) || {
-		skip_typeid(cur);
+		skip_typespec(cur);
 		cur.skip_block(Block::Brace) || cur.try_symbol(Dot) && cur.try_ident().is_some()
 	}
 }

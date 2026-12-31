@@ -1,8 +1,6 @@
 use core::num::NonZeroU16;
 use core::{iter::repeat_n, mem, num::NonZeroUsize, ops::ControlFlow::Continue};
 
-#[cfg(feature = "rich-unitfield")]
-use alloc_crate::prelude::v1::println;
 use alloc_crate::{
 	format,
 	string::{String, ToString},
