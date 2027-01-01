@@ -85,6 +85,9 @@ macro_rules! bit_flag {
 		}
 		impl core::fmt::Debug for $name {
 			fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+				if *self == Self::$NONE {
+					return f.write_str(stringify!($NONE));
+				}
 				let mut is_first = true;
 				$(if self.$get() {
 					if !is_first { f.write_str(" | ")? }

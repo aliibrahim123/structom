@@ -238,7 +238,7 @@ pub(super) fn parse_any(cur: &mut Cursor, ctx: Ctx) -> Result<Value, Error> {
 			Some(BracketOpen | Bytes) => parse_list(cur, ANY, None, ctx),
 			Some(BraceOpen) => parse_map(cur, ANY, ANY, ctx),
 			Some(KwNone) => parse_none(cur, ctx),
-			_ => expected(cur, "any value", ctx.place),
+			_ => expected(cur, "`any` value", ctx.place),
 		}
 	}
 }

@@ -78,7 +78,7 @@ fn resolve_primary(
 fn resolve_prim_dot_sec(
 	primary: &Ident, cur: &mut Cursor, scope: &Scope, in_value: bool,
 ) -> ControlFlow<TypeId, (TypeId, u16)> {
-	let Some(secondary) = cur.try_ident() else {
+	let Some(secondary) = cur.ident() else {
 		return Break(TypeId::ANY);
 	};
 	if let Some(file) = scope.namespaces.get(primary.val) {

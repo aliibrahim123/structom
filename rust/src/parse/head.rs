@@ -205,7 +205,7 @@ fn parse_head<'src>(
 	let mut imports = Vec::new();
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
-		meta_loop(cur, MetaContext::Root, do_meta.then_some(&mut metadata))
+		meta_loop(cur, MetaContext::Root, do_meta.then_some(&mut metadata), scope)
 	{
 		match directive {
 			Directive::Import => {

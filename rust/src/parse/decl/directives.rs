@@ -5,6 +5,7 @@ use crate::{
 	decl::rich::Metadata,
 	parse::{
 		Span,
+		head::Scope,
 		lex::{str_cursor::Ident, token_cursor::*, tokens::Block},
 		meta::{Directive, MetaContext, meta_loop, skip_metadata, try_directive},
 	},
@@ -76,13 +77,13 @@ fn arg_directive(
 	}
 }
 pub(super) fn get_metadata_tag(
-	cur: &mut Cursor, kind: &str,
+	cur: &mut Cursor, kind: &str, scope: &Scope,
 ) -> (Metadata, Option<(u16, Span)>) {
 	let mut metadata = Metadata::new();
 	let mut tag = None;
 	let do_meta = cur.options.decl_annot.metadata();
 	while let Some((dir, span)) =
-		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata))
+		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata), scope)
 	{
 		if dir == Directive::Tag {
 			check_multiple_directive(cur, tag.is_some(), "tag", span);
@@ -118,15 +119,14 @@ fn post_rich_directive(
 }
 
 pub(super) fn collect_directives<'src>(
-	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64,
+	cur: &mut Cursor<'src, '_>, tag_kind: &str, tag_max: u64, scope: &Scope,
 ) -> (Directives<'src>, Metadata) {
 	let mut metadata = Metadata::new();
 	let mut dirs = Directives::default();
 	let mut rich_marker = false;
-	let mut meta_ctx = MetaContext::Normal;
 	let do_meta = cur.options.decl_annot.metadata();
 	while let Some((directive, span)) =
-		meta_loop(cur, meta_ctx, do_meta.then_some(&mut metadata))
+		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata), scope)
 	{
 		use Directive::*;
 		match directive {
@@ -151,7 +151,6 @@ pub(super) fn collect_directives<'src>(
 				check_multiple_directive(cur, rich_marker, "`rich`", span);
 				dirs.rich = true;
 				rich_marker = true;
-				meta_ctx = MetaContext::RichItem;
 			}
 			Bitfield | Unitfield => post_rich_directive(cur, &mut dirs, directive, span),
 			_ => directive.invalid_place(cur, span, true),
@@ -159,10 +158,10 @@ pub(super) fn collect_directives<'src>(
 	}
 	(dirs, metadata)
 }
-pub(super) fn report_directives(cur: &mut Cursor) {
+pub(super) fn report_directives(cur: &mut Cursor, scope: &Scope) {
 	while let Some((directive, span)) = {
 		skip_metadata(cur);
-		try_directive(cur, MetaContext::Normal)
+		try_directive(cur, MetaContext::Normal, scope)
 	} {
 		directive.invalid_place(cur, span, true);
 	}

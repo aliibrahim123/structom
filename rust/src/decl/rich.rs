@@ -48,8 +48,6 @@ impl Metadata {
 	pub(crate) const fn new_const() -> Self {
 		Self(ThinVec::new())
 	}
-}
-impl Metadata {
 	pub fn len(&self) -> usize {
 		self.0.len()
 	}
@@ -79,6 +77,9 @@ impl Metadata {
 	}
 	pub fn iter(&self) -> MetadataIter<'_> {
 		MetadataIter(self.0.iter().map(|item| (item.name(), item.params())))
+	}
+	pub fn merge(&mut self, other: Metadata) {
+		self.0.extend(other.0);
 	}
 }
 #[derive(Debug, Clone)]

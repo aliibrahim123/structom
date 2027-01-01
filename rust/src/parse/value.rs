@@ -107,18 +107,15 @@ fn expected(cur: &mut Cursor, expected: &str, place: Place) -> Result<Value, Err
 		return Err(Error::MismatchType);
 	}
 	match cur.peek() {
-		Some(Token { kind: TokenKind::Dot, span }) => cur.error(
-			format!("mismatch input, expected {expected}, found a variant value"),
-			*span,
-		),
-		Some(Token { kind: TokenKind::BracketOpen { .. }, span }) => cur.error(
-			format!("mismatch input, expected {expected}, found a `list` value"),
-			*span,
-		),
-		Some(Token { kind: TokenKind::BraceOpen { .. }, span }) => cur.error(
-			format!("mismatch input, expected {expected}, found a `map` value"),
-			*span,
-		),
+		Some(Token { kind: TokenKind::Dot, span }) => {
+			cur.error(format!("expected {expected}, found a variant value"), *span)
+		}
+		Some(Token { kind: TokenKind::BracketOpen { .. }, span }) => {
+			cur.error(format!("expected {expected}, found a `list` value"), *span)
+		}
+		Some(Token { kind: TokenKind::BraceOpen { .. }, span }) => {
+			cur.error(format!("expected {expected}, found a `map` value"), *span)
+		}
 		_ => cur.expected(expected),
 	}
 	skip_value(cur)
@@ -158,7 +155,7 @@ fn parse_entry_typespec<'a>(
 
 fn parse_entry(cur: &mut Cursor, typeid: &TypeId, ctx: Ctx) -> Result<Value, Error> {
 	let annot = cur.options.value_annot;
-	let metadata = directiveless_meta(cur, annot.metadata());
+	let metadata = directiveless_meta(cur, annot.metadata(), ctx.scope);
 	let start = cur.span_here();
 	if cur.test(UnitComment) {
 		if matches!(ctx.place, Place::CompoundItem | Place::MapKey) {

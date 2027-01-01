@@ -6,7 +6,7 @@ use crate::{
 	decl::{items::TypeId, provider::Void, rich::Metadata},
 	parse::{
 		Span,
-		head::Scope,
+		head::{Scope, UnresolvedKind},
 		lex::{token_cursor::*, tokens::Block},
 		value::parse_value_item,
 	},
@@ -82,7 +82,6 @@ impl Directive {
 pub(super) enum MetaContext {
 	Root,
 	Normal,
-	RichItem,
 }
 
 pub(super) fn skip_metadata(cur: &mut Cursor) {
@@ -129,7 +128,7 @@ fn try_metadata(cur: &mut Cursor, ctx: MetaContext, mut metadata: Option<&mut Me
 	}
 }
 pub(super) fn try_directive(
-	cur: &mut Cursor, ctx: MetaContext,
+	cur: &mut Cursor, ctx: MetaContext, scope: &Scope,
 ) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
@@ -157,25 +156,25 @@ pub(super) fn try_directive(
 			}
 			return Some((Directive::Tag, span.join(cur.peek().unwrap().span)));
 		}
-		let Some(ident) = cur.ident() else { continue };
-		let dir = Directive::from_str(ident.val);
-		if dir.is_none() && ctx != MetaContext::RichItem && !skip {
-			cur.error(format!("invalid directive \"{ident}\""), span.join(ident.span));
+		let Some(name) = cur.ident() else { continue };
+		match Directive::from_str(name.val) {
+			Some(dir) if !skip => return Some((dir, span.join(name.span))),
+			_ if skip
+				|| scope.unresolved.get(name.val) == Some(&UnresolvedKind::Rich) => {}
+			_ => cur.error(format!("invalid directive \"{name}\""), span.join(name.span)),
 		}
-		match dir {
-			Some(d) if !skip => return Some((d, span.join(ident.span))),
-			_ => cur.skip_block(Block::Paren),
-		};
+		cur.skip_block(Block::Paren);
 	}
 }
 
 pub(super) fn meta_loop(
 	cur: &mut Cursor, ctx: MetaContext, mut metadata: Option<&mut Metadata>,
+	scope: &Scope,
 ) -> Option<(Directive, Span)> {
 	loop {
 		let start = cur.off;
 		try_metadata(cur, ctx, metadata.as_deref_mut());
-		if let Some(res) = try_directive(cur, ctx) {
+		if let Some(res) = try_directive(cur, ctx, scope) {
 			return Some(res);
 		} else if cur.off == start {
 			return None;
@@ -183,10 +182,12 @@ pub(super) fn meta_loop(
 	}
 }
 
-pub(super) fn directiveless_meta(cur: &mut Cursor, do_meta: bool) -> Metadata {
+pub(super) fn directiveless_meta(
+	cur: &mut Cursor, do_meta: bool, scope: &Scope,
+) -> Metadata {
 	let mut metadata = Metadata::new();
 	while let Some((directive, span)) =
-		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata))
+		meta_loop(cur, MetaContext::Normal, do_meta.then_some(&mut metadata), scope)
 	{
 		directive.invalid_place(cur, span, true);
 	}

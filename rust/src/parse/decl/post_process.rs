@@ -111,15 +111,16 @@ fn parse_bitfield_field(
 	let Some(name) = cur.ident() else { return None };
 	_ = cur.eat(Colon);
 
-	let (type_, type_span) =
-		if let Some((val, _, _)) = cur.try_int(&"bitfield field size", 1, 64) {
-			(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
-		} else {
-			typespec::parse_typespec(cur, scope, false, &mut |cur, _| {
-				Continue(directiveless_meta(cur, cur.options.decl_annot.metadata()))
-			})
-			.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
-		};
+	let (type_, type_span) = if let Some((val, _, _)) =
+		cur.try_int(&"bitfield field size", 1, 64)
+	{
+		(BitFieldType::Atomic(NonZeroU16::new(val as u16).unwrap()), Span::EMPTY)
+	} else {
+		typespec::parse_typespec(cur, scope, false, &mut |cur, _| {
+			Continue(directiveless_meta(cur, cur.options.decl_annot.metadata(), scope))
+		})
+		.map(|(ty, span)| (BitFieldType::Typed(ty), span))?
+	};
 
 	if !skip {
 		match bitfield.add(name.val, type_, &LocalScope::new_build(&file, prov)) {

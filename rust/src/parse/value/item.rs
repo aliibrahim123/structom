@@ -12,7 +12,7 @@ use crate::{
 			token_cursor::*,
 			tokens::{Block, Span},
 		},
-		meta::{directiveless_meta, skip_meta, skip_metadata},
+		meta::{directiveless_meta, skip_metadata},
 		value::{
 			Ctx, Error, Place,
 			builtin::{parse_any, parse_list},
@@ -52,7 +52,7 @@ pub(super) fn parse_fields(
 
 	cur.try_delim_list::<(), ()>(Block::Brace, |cur| {
 		let annot = cur.options.value_annot;
-		let metadata = directiveless_meta(cur, annot.metadata());
+		let metadata = directiveless_meta(cur, annot.metadata(), ctx.scope);
 		if cur.try_symbol(UnitComment) {
 			cur.try_ident();
 			cur.try_symbol(Equal);
@@ -77,7 +77,7 @@ pub(super) fn parse_fields(
 		let value = match (annot.metadata(), value) {
 			(false, value) => value,
 			(true, Value::Annotated(mut value)) => {
-				*value.metadata_mut() = metadata;
+				value.metadata_mut().merge(metadata);
 				Value::Annotated(value)
 			}
 			(true, value) => Value::Annotated(
